@@ -284,6 +284,16 @@
   .direct.inline .btn{width:auto}
   .direct.inline{flex-wrap:wrap}
   .direct.scheddirect{flex-wrap:wrap}
+  .direct.topdirect{flex-direction:row;flex-wrap:wrap;align-items:stretch;gap:8px;margin:0 0 18px;min-height:0}
+  .direct.topdirect textarea{flex:1 1 240px;min-height:44px;height:44px;resize:none;line-height:1.35;padding:11px 12px}
+  @media (max-width:640px){.direct.topdirect textarea{height:62px;flex-basis:100%}.direct.topdirect .dbtns{flex:1 1 100%;min-width:0}.direct.topdirect .dbtns .btn.small[type=submit]{flex:1;width:auto;min-width:0}}
+  .direct.topdirect .chatimgs{flex-basis:100%}
+  .direct.topdirect .dbtns .btn[type=submit]{flex:none;padding:0 18px}
+  .topreply{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;margin:-8px 0 20px;padding:10px 12px;
+    background:var(--band,#F3F1EC);border:1px solid var(--line);border-radius:var(--r-sm);font-size:14px}
+  .topreply .md p{margin:0 0 6px}.topreply .md p:last-child{margin:0}
+  .topreply-x{display:flex;gap:10px;align-items:center;flex:none}
+  .topreply .x{border:0;background:none;font-size:18px;line-height:1;cursor:pointer;color:var(--muted,#6D6A63);padding:0 2px}
   .direct.scheddirect .chatimgs{flex-basis:100%}
   .direct.inline .chatimgs{flex-basis:100%}
   .direct.inline .dbtns{flex-direction:column}
@@ -503,7 +513,7 @@ function attachmentsOf(m) {
 <script>
 (function(){
   // Bumped with every release, so an open or cached page can tell it's out of date.
-  var APP_VERSION='20261128-4';
+  var APP_VERSION='20261128-5';
   var SUPABASE_URL = 'https://dufbnditthfnnchnvauu.supabase.co';
   var SUPABASE_KEY = 'sb_publishable_77y6hL-fIGu-iEa2DVs-ow_W-OtGtIF';
   // Read the email link's hash before the Supabase client consumes and clears it.
@@ -863,18 +873,23 @@ function attachmentsOf(m) {
       img.src=url;
     });
   }
-  function askHomebase(text){
+  // top: true when it comes from the Tell Homebase box at the top of a page (same conversation as the chat on Today).
+  function askHomebase(text,top){
     text=String(text||'').trim();
-    var imgs=S.chatImgs||[];
+    var imgs=(top?S.dimgs.top:S.chatImgs)||[];
     if((!text && !imgs.length) || S.chatBusy) return;
     var msg={role:'user',content:text||(imgs.length===1?'(see the picture)':'(see the pictures)')};
     if(imgs.length) msg.images=imgs;
-    S.chat.push(msg); S.chatDraft=''; S.chatImgs=[]; S.chatBusy=true; saveChat(); draw(); scrollChat();
+    var where=top?pageContext():'';
+    S.chat.push(msg); S.chatBusy=true;
+    if(top){ delete S.direct.top; delete S.dimgs.top; S.topReply=null; } else { S.chatDraft=''; S.chatImgs=[]; }
+    saveChat(); draw(); scrollChat();
     // only the last few turns' pictures go along; older ones are just mentioned
     var send=S.chat.map(function(m,i){
       var o={role:m.role,content:m.content};
       if(m.images && i>=S.chat.length-4) o.images=m.images;
       else if(m.images||m.nimg) o.content+='\n(shared '+((m.images||[]).length||m.nimg)+' picture(s) earlier)';
+      if(where && i===S.chat.length-1) o.content+='\n\n['+where+' Do what they ask; keep the reply to a sentence or two.]';
       return o;
     });
     sb.functions.invoke('assistant',{body:{messages:send}}).then(function(r){
@@ -890,10 +905,44 @@ function attachmentsOf(m) {
     },function(){ finish(null,'Couldn\'t reach Homebase. Check your connection.'); });
     function finish(reply,err){
       S.chatBusy=false;
-      if(reply){ S.chat.push({role:'assistant',content:reply}); saveChat(); }
-      else { var back=S.chat.pop(); S.chatDraft=text; S.chatImgs=back.images||[]; toast(err); }
+      if(reply){ S.chat.push({role:'assistant',content:reply}); saveChat(); if(top) S.topReply={tab:S.tab,text:reply}; }
+      else {
+        var back=S.chat.pop();
+        if(top){ S.direct.top=text; S.dimgs.top=back.images||[]; } else { S.chatDraft=text; S.chatImgs=back.images||[]; }
+        toast(err);
+      }
       draw(); scrollChat();
     }
+  }
+  // Where they are, so "this week" or "these" means what's on their screen.
+  function pageContext(){
+    var name={calendar:'Calendar',tasks:'To-dos',schedule:'Who\'s where',inbox:'Requests',family:'Family',docs:'Documents',connections:'Connections'}[S.tab]||S.tab;
+    var x='They typed this in the Tell Homebase box at the top of the '+name+' page';
+    if(S.tab==='calendar'){
+      var r=calRange&&calRange();
+      if(r) x+=', which is showing '+(S.calView==='month'?'the month ':'')+r[0]+' to '+r[1];
+    }
+    return x+'.';
+  }
+  var TOP_HINT={
+    calendar:'\u201cmove Owen\u2019s game Saturday to 10\u201d or paste a schedule',
+    tasks:'\u201cremind me to pay the field trip fee Friday\u201d',
+    schedule:'\u201cChicago Nov 10 to 12\u201d or paste a flight confirmation',
+    inbox:'\u201cwhat\u2019s due this week?\u201d',
+    family:'\u201cPiper has piano Thursdays at 4\u201d',
+    docs:'\u201cwhen is the last day of school?\u201d',
+    connections:'\u201cwhy didn\u2019t the TeamSnap games show up?\u201d'
+  };
+  function topBoxHTML(){
+    var busy=S.chatBusy, rep=S.topReply&&S.topReply.tab===S.tab?S.topReply.text:'';
+    return '<form class="direct topdirect" data-form="top-direct" data-drop-img="top">'+dimgThumbs('top')+
+      '<textarea name="direct" data-direct="top" rows="1" aria-label="Tell Homebase"'+(busy?' disabled':'')+
+        ' placeholder="Tell Homebase anything, e.g. '+(TOP_HINT[S.tab]||'\u201cwhat\u2019s this week look like?\u201d')+'">'+esc(S.direct.top||'')+'</textarea>'+
+      '<div class="dbtns">'+dimgBtn('top',busy)+'<button class="btn small ghost" type="submit"'+(busy?' disabled':'')+'>'+(busy?'Working\u2026':'Do it')+'</button></div>'+
+    '</form>'+
+    (rep?'<div class="topreply"><div class="md">'+mdLite(rep)+'</div><div class="topreply-x">'+
+      '<button class="link" type="button" data-act="top-more">Keep talking on Today</button>'+
+      '<button type="button" class="x" data-act="top-x" aria-label="Close">\u00d7</button></div></div>':'');
   }
   function scrollChat(){ var m=app.querySelector('.chat .msgs'); if(m) m.scrollTop=m.scrollHeight; }
   // Enough Markdown for Claude's answers: paragraphs, headings, bullet and numbered lists, **bold**, tables,
@@ -1072,6 +1121,7 @@ function attachmentsOf(m) {
     else if(S.tab==='docs') body=docsHTML();
     else if(S.tab==='calendar') body=calendarHTML();
     else body=familyHTML();
+    if(S.tab!=='today' && S.tab!=='schedule') body=topBoxHTML()+body;
     var inboxN=canRequests()?inboxItems().length:0;
     var askN=S.items.filter(needsMyAnswer).length;
     // [tab, icon, sidebar label, bottom-bar label, badge]
@@ -2690,6 +2740,7 @@ function attachmentsOf(m) {
       if(t.getAttribute('data-direct')==='ctx') directNew(t.value);
       else if(t.getAttribute('data-direct')==='ev') directEvent(t.value);
       else if(t.getAttribute('data-direct')==='sched') directSched(t.value);
+      else if(t.getAttribute('data-direct')==='top') askHomebase(t.value,true);
       else directItem(t.getAttribute('data-direct'),t.value);
     }
   });
@@ -2774,6 +2825,8 @@ function attachmentsOf(m) {
       case 'chat-ask': askHomebase(v); break;
       case 'chat-clear': S.chat=[]; S.chatDraft=''; S.chatImgs=[]; saveChat(); draw(); break;
       case 'chat-img-x': S.chatImgs.splice(+v,1); draw(); break;
+      case 'top-x': S.topReply=null; draw(); break;
+      case 'top-more': S.topReply=null; S.tab='today'; window.scrollTo(0,0); draw(); setTimeout(scrollChat,0); break;
       case 'dimg-x': if(S.dimgs[id]){ S.dimgs[id].splice(+v,1); draw(); } break;
       case 'brief-go': S.tab=v; S.inboxView=el.getAttribute('data-view')||'all'; window.scrollTo(0,0); draw(); break;
       case 'refresh': loadAll(); break;
@@ -3004,6 +3057,7 @@ function attachmentsOf(m) {
     if(!kind) return;
     e.preventDefault();
     if(kind==='chat'){ askHomebase(f.chat.value); return; }
+    if(kind==='top-direct'){ askHomebase(f.direct.value,true); return; }
     if(kind==='direct'){ directItem(f.getAttribute('data-id'),f.direct.value); return; }
     if(kind==='ctx-direct'){ directNew(f.direct.value); return; }
     if(kind==='sched-direct'){ directSched(f.direct.value); return; }
