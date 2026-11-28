@@ -142,6 +142,45 @@ const TOOL_DEFS = [
     } },
   },
   {
+    name: "save_link",
+    description: "Save a web link on their Documents page (a handbook, sign-up page, team site, school calendar). Only links they sent you or that were on a page you opened for them.",
+    input_schema: { type: "object", additionalProperties: false, required: ["url", "title"], properties: {
+      url: S("The link, exactly as written"), title: S("Short name, e.g. \"FBMS handbook\""), category: S("e.g. School, Sports, Activities, Medical, Schedules, Forms"),
+      person: S("Who it's for: one family name; leave out for the whole family"), personal: { type: "boolean", description: "Only they can see it (default: the family)" }, notes: S("A line about it"),
+    } },
+  },
+  {
+    name: "set_person_note",
+    description: "Remember something lasting about a family member on the Family page (school and grade, teams and coaches, teachers, lessons, allergies, sizes). Homebase and the email reader use these notes. Adds a line unless you give replace.",
+    input_schema: { type: "object", additionalProperties: false, required: ["person"], properties: {
+      person: S("One family name"), add: S("A line to add"), replace: S("The whole new note, only when they ask to rewrite or correct it"),
+    } },
+  },
+  {
+    name: "add_instruction",
+    description: "Save a standing rule on the Settings page (\"from now on…\", \"always…\", \"never…\", \"stop pulling in…\"). The email reader and every Tell Homebase box follow these. Only when they clearly want something to keep happening, not for a one-time request.",
+    input_schema: { type: "object", additionalProperties: false, required: ["text"], properties: { text: S("The rule in plain words, as they'd say it") } },
+  },
+  {
+    name: "remove_instruction",
+    description: "Delete a standing rule they no longer want.",
+    input_schema: { type: "object", additionalProperties: false, required: ["rule_id"], properties: { rule_id: S("id from [rule …]") } },
+  },
+  {
+    name: "watch_email",
+    description: "Change what the email reader looks for: a sender or website (from: an address or domain like teamsnap.com) or a name or keyword (words: a teacher's name, an event). Set remove to stop looking for it.",
+    input_schema: { type: "object", additionalProperties: false, required: ["kind", "value"], properties: {
+      kind: { type: "string", enum: ["from", "words"] }, value: S("The sender, website, name or keyword"), remove: { type: "boolean" },
+    } },
+  },
+  {
+    name: "set_dinner",
+    description: "Set or clear the dinner plan for a day (shown under the week). Several days are several calls.",
+    input_schema: { type: "object", additionalProperties: false, required: ["day", "text"], properties: {
+      day: S("YYYY-MM-DD"), text: S("What's for dinner (a recipe link is fine), or \"none\" to clear the day"),
+    } },
+  },
+  {
     name: "add_todo",
     description: "Add a to-do.",
     input_schema: { type: "object", additionalProperties: false, required: ["title"], properties: {
@@ -164,7 +203,7 @@ const TOOL_DEFS = [
 ];
 
 // deno-lint-ignore no-explicit-any
-function makeTools(ctx: { db: any; me: string; hid: string; today: string; people: any[]; members: any[]; docs: any[]; links: Set<string>; log: any[]; phone: any[] }) {
+function makeTools(ctx: { db: any; me: string; hid: string; today: string; people: any[]; members: any[]; docs: any[]; links: Set<string>; log: any[]; phone: any[]; meals: any[] }) {
   const { db, me, hid, people, members, log } = ctx;
   const nm = (s: unknown) => String(s ?? "").trim().toLowerCase();
   const DATE = /^\d{4}-\d{2}-\d{2}$/, TIME = /^\d{2}:\d{2}$/;
@@ -458,6 +497,80 @@ function makeTools(ctx: { db: any; me: string; hid: string; today: string; peopl
       return { ok: true };
     },
     // deno-lint-ignore no-explicit-any
+    async save_link(a: any) {
+      const url = normalizeUrl(a.url);
+      if (!url) return fail("that isn't a web link");
+      // Same rule as open_link: a page can't get Homebase to save (and later open) an address it made up.
+      if (!ctx.links.has(url)) return fail("Only links they sent, or links on a page you opened for them, can be saved. Ask them to paste the link.");
+      const row = { household_id: hid, kind: "link", title: clip(a.title || url, 200), url, category: a.category ? clip(a.category, 40) : null,
+        person_id: a.person ? personId(a.person) || null : null, notes: a.notes ? clip(a.notes, 500) : null, visibility: a.personal ? "personal" : "family" };
+      const { data, error } = await db.from("documents").insert(row).select("id").single();
+      if (error) return fail(error.message);
+      log.push({ op: "doc_delete", id: data.id });
+      return { ok: true, doc_id: data.id };
+    },
+    // deno-lint-ignore no-explicit-any
+    async set_person_note(a: any) {
+      const p = people.find((x) => nm(x.name) === nm(a.person));
+      if (!p) return fail(`no one in the family is called ${a.person}`);
+      const next = a.replace ? clip(a.replace, 1500) : a.add ? clip((p.about ? p.about + "\n" : "") + clip(a.add, 300), 1500) : null;
+      if (next === null) return fail("needs add or replace");
+      const { error } = await db.from("people").update({ about: next || null }).eq("id", p.id).eq("household_id", hid);
+      if (error) return fail(error.message);
+      log.push({ op: "person_about", id: p.id, about: p.about ?? null });
+      p.about = next;
+      return { ok: true };
+    },
+    // deno-lint-ignore no-explicit-any
+    async add_instruction(a: any) {
+      const text = clip(a.text, 500);
+      if (!text) return fail("needs the rule");
+      const { data, error } = await db.from("instructions").insert({ household_id: hid, text }).select("id").single();
+      if (error) return fail(error.message);
+      log.push({ op: "instr_delete", id: data.id });
+      return { ok: true, note: "saved on the Settings page; the email reader and every box follow it from now on" };
+    },
+    // deno-lint-ignore no-explicit-any
+    async remove_instruction(a: any) {
+      const { data: r } = await db.from("instructions").select("id,text").eq("id", a.rule_id).eq("household_id", hid).maybeSingle();
+      if (!r) return fail("no such rule");
+      const { error } = await db.from("instructions").delete().eq("id", r.id);
+      if (error) return fail(error.message);
+      log.push({ op: "instr_insert", id: r.id, text: r.text });
+      return { ok: true };
+    },
+    // deno-lint-ignore no-explicit-any
+    async watch_email(a: any) {
+      if (!["from", "words"].includes(a.kind)) return fail("kind is from or words");
+      const value = clip(a.kind === "from" ? String(a.value || "").toLowerCase() : a.value, 120);
+      if (!value) return fail("needs a value");
+      const { data: old } = await db.from("email_watch").select("id,kind,value").eq("household_id", hid).eq("kind", a.kind).ilike("value", value.replace(/[%_]/g, "")).maybeSingle();
+      if (a.remove) {
+        if (!old) return fail("the email reader isn't looking for that");
+        const { error } = await db.from("email_watch").delete().eq("id", old.id);
+        if (error) return fail(error.message);
+        log.push({ op: "watch_insert", kind: old.kind, value: old.value });
+        return { ok: true };
+      }
+      if (old) return { ok: true, read_only: true, note: "it was already on the list" };
+      const { data, error } = await db.from("email_watch").insert({ household_id: hid, kind: a.kind, value }).select("id").single();
+      if (error) return fail(error.message);
+      log.push({ op: "watch_delete", id: data.id });
+      return { ok: true, note: "the email reader picks it up on its next check (every 15 minutes)" };
+    },
+    // deno-lint-ignore no-explicit-any
+    async set_dinner(a: any) {
+      if (!DATE.test(a.day || "")) return fail("needs day as YYYY-MM-DD");
+      const clear = nm(a.text) === "none" || !String(a.text || "").trim();
+      const { data: old } = await db.from("meals").select("text").eq("household_id", hid).eq("day", a.day).maybeSingle();
+      const { error } = clear
+        ? await db.from("meals").delete().eq("household_id", hid).eq("day", a.day)
+        : await db.from("meals").upsert({ household_id: hid, day: a.day, text: clip(a.text, 1000), updated_by: me, updated_at: new Date().toISOString() }, { onConflict: "household_id,day" });
+      if (error) return fail(error.message);
+      log.push({ op: "meal_set", day: a.day, text: old?.text ?? null });
+      return { ok: true };
+    },
+    // deno-lint-ignore no-explicit-any
     async add_todo(a: any) {
       if (!a.title) return fail("needs a title");
       const assigned = a.assign_to ? adultId(a.assign_to) : null;
@@ -552,6 +665,15 @@ async function runUndo(db: any, hid: string, ops: any[]) {
     else if (o.op === "sched_insert") r = await db.from("schedule").insert({ id: o.row?.id, household_id: hid, ...pick(o.row, SCHED_COLS) });
     else if (o.op === "todo_delete") r = await db.from("items").delete().eq("id", o.id).eq("household_id", hid);
     else if (o.op === "todo_update") r = await db.from("items").update(pick(o.row, TODO_COLS)).eq("id", o.id).eq("household_id", hid);
+    else if (o.op === "doc_delete") r = await db.from("documents").delete().eq("id", o.id).eq("household_id", hid);
+    else if (o.op === "person_about") r = await db.from("people").update({ about: typeof o.about === "string" ? o.about.slice(0, 1500) : null }).eq("id", o.id).eq("household_id", hid);
+    else if (o.op === "instr_delete") r = await db.from("instructions").delete().eq("id", o.id).eq("household_id", hid);
+    else if (o.op === "instr_insert") r = await db.from("instructions").insert({ id: o.id, household_id: hid, text: String(o.text || "").slice(0, 500) });
+    else if (o.op === "watch_delete") r = await db.from("email_watch").delete().eq("id", o.id).eq("household_id", hid);
+    else if (o.op === "watch_insert") r = await db.from("email_watch").insert({ household_id: hid, kind: o.kind === "from" ? "from" : "words", value: String(o.value || "").slice(0, 120) });
+    else if (o.op === "meal_set") r = o.text
+      ? await db.from("meals").upsert({ household_id: hid, day: o.day, text: String(o.text).slice(0, 1000), updated_at: new Date().toISOString() }, { onConflict: "household_id,day" })
+      : await db.from("meals").delete().eq("household_id", hid).eq("day", o.day);
     if (r?.error) errors.push(r.error.message);
   }
   return errors;
@@ -627,11 +749,12 @@ Deno.serve(async (req) => {
     db.from("school_news").select("source,person,subject,bullets,link,email_date,category,hidden_by").eq("household_id", hid)
       .gte("email_date", addDays(today, -21)).order("email_date", { ascending: false }).limit(40),
     db.from("connections").select("kind,name,person_id,visibility,last_synced_at,event_count").eq("household_id", hid),
-    db.from("instructions").select("text").eq("household_id", hid).order("created_at"),
+    db.from("instructions").select("id,text").eq("household_id", hid).order("created_at"),
   ]);
+  const { data: watch } = await db.from("email_watch").select("kind,value").eq("household_id", hid).order("value");
   // The family's own standing instructions (Instructions page): they win over the defaults below.
   const instrText = (instr || []).length
-    ? `The family's standing instructions (from Homebase's Instructions page). Always follow them; they win over your defaults:\n` + (instr || []).map((r) => `- ${clip(r.text, 500)}`).join("\n") + "\n\n" : "";
+    ? `The family's standing instructions (from Homebase's Instructions page). Always follow them; they win over your defaults:\n` + (instr || []).map((r) => `- [rule ${r.id}] ${clip(r.text, 500)}`).join("\n") + "\n\n" : "";
   // Weekly driver rules: same calendar, title, weekday and start time (home time zone).
   const ruleOf = new Map((rules || []).map((r) => [`${r.connection_id}|${r.title}|${r.dow}|${r.start_time}`, r]));
   const dowFmt = new Intl.DateTimeFormat("en-US", { timeZone: HOME_TZ, weekday: "short" });
@@ -759,6 +882,10 @@ Deno.serve(async (req) => {
     `set drivers, notes, colors, arrival and uniform on any event, hide synced events, add to-dos, and change, finish, sort or dismiss to-dos and requests, ` +
     `and add, change or remove any Who's where entry (trips, office days, WFH, days off). Each entry says who is away (who): usually them, but it can be anyone in the family or several people ("Chris and the kids"); pick them from what they say or whose calendar event it is. When they ask to add a trip that's on their calendar ` +
     `(a flight, hotel, conference), read the dates, city and times off those events (use find_events for dates past the next three weeks) and put flight details in the note. ` +
+    `You can also save links to their Documents page (save_link), keep lasting notes about each family member on the Family page (set_person_note: school, grade, teams, coaches, teachers, lessons), ` +
+    `save or remove standing rules on the Settings page (add_instruction / remove_instruction), change what the email reader looks for (watch_email), and set the dinner plan (set_dinner). ` +
+    `When they tell you something lasting about a kid ("Owen started guitar with Jessie on Tuesdays"), save it with set_person_note as well as doing anything else they asked. ` +
+    `When they state a rule for the future ("from now on…", "always…", "stop adding…"), save it with add_instruction and say it's saved; for a one-time request, just do it. ` +
     `When they ask for a change, make it with the tools (don't tell them how to do it themselves), then say in a line or two what you did. ` +
     `Only say something is done if the tool returned ok. Don't make changes they didn't ask for; if it's unclear which event or to-do they mean, ask. ` +
     `"Calendar" means the Homebase calendar. Use the ids in square brackets with the tools. ` +
@@ -797,13 +924,15 @@ Deno.serve(async (req) => {
     `Documents (${(docs || []).length}; open with read_document):\n${docLines.join("\n") || "(none saved)"}\n\n` +
     `Dinner plan, last week to three weeks ahead:\n${mealLines.join("\n") || "(nothing planned)"}\n\n` +
     `School and activity news, last three weeks:\n${newsLines.join("\n") || "(none)"}\n\n` +
-    `Connected calendars and email readers:\n${connLines.join("\n") || "(none)"}` + boxRule;
+    `Connected calendars and email readers:\n${connLines.join("\n") || "(none)"}\n\n` +
+    `The email reader looks for these senders/websites: ${(watch || []).filter((w) => w.kind === "from").map((w) => w.value).join(", ") || "(none)"}; ` +
+    `and these names/keywords: ${(watch || []).filter((w) => w.kind === "words").map((w) => w.value).join(", ") || "(none)"}` + boxRule;
 
   // The links they've sent in this conversation (open_link adds the ones on pages it opens).
   const links = new Set((body.messages || []).filter((m) => m.role === "user" && typeof m.content === "string").slice(-12).flatMap((m) => findUrls(m.content.slice(0, 4000))));
   // deno-lint-ignore no-explicit-any
   const log: any[] = [], phone: any[] = [];
-  const tools = makeTools({ db, me, hid, today, people: people || [], members: members || [], docs: docs || [], links, log, phone });
+  const tools = makeTools({ db, me, hid, today, people: people || [], members: members || [], docs: docs || [], links, log, phone, meals: meals || [] });
   const done = (reply: string) => json({ reply, changed: log.length > 0, ...(log.length ? { undo: log } : {}), ...(phone.length ? { phone } : {}) });
   try {
     const client = new Anthropic({ apiKey });

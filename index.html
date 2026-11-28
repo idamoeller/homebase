@@ -236,6 +236,7 @@
   .hbox.reqbox.inline{margin-top:10px}
   .hbox.evbox+.hreply{margin-top:-4px}
   .dhr{display:inline-flex;align-items:center;gap:8px}
+  .person .about{margin-top:6px;font-size:13px;line-height:1.45;color:var(--ink2,#4A4740);white-space:pre-line;max-width:62ch}
   .dayadd{width:22px;height:22px;display:inline-grid;place-items:center;padding:0;border:1px solid var(--line);border-radius:var(--r-sm);background:transparent;
     color:var(--muted);font-size:15px;line-height:1;cursor:pointer;transition:transform 80ms}
   .dayadd:hover{color:var(--ink);border-color:var(--field)}
@@ -522,7 +523,7 @@ function attachmentsOf(m) {
 <script>
 (function(){
   // Bumped with every release, so an open or cached page can tell it's out of date.
-  var APP_VERSION='20261128-9';
+  var APP_VERSION='20261128-10';
   var SUPABASE_URL = 'https://dufbnditthfnnchnvauu.supabase.co';
   var SUPABASE_KEY = 'sb_publishable_77y6hL-fIGu-iEa2DVs-ow_W-OtGtIF';
   // Read the email link's hash before the Supabase client consumes and clears it.
@@ -1949,7 +1950,9 @@ function attachmentsOf(m) {
     if(!p.user_id) ctl+='<button class="btn small danger rm" data-act="del-person" data-id="'+p.id+'">Remove</button>';
     return '<div class="person"><button class="tag pc swatch" data-act="pick-color" data-id="'+p.id+'"'+cvar(colorOf(p))+
       ' title="Change '+esc(p.name)+'\'s color" aria-label="Change '+esc(p.name)+'\'s color">'+esc(p.name.charAt(0).toUpperCase())+'</button>'+
-      '<div class="who"><b>'+esc(p.name)+'</b><div class="meta"><span>'+esc(kind)+'</span>'+status+'</div>'+invite+'</div>'+
+      '<div class="who"><b>'+esc(p.name)+'</b><div class="meta"><span>'+esc(kind)+'</span>'+status+'</div>'+
+        // What Homebase remembers about them (school, teams, lessons); change it by telling Homebase.
+        (p.about?'<div class="about">'+esc(p.about)+'</div>':'')+invite+'</div>'+
       (ctl?'<div class="ctl">'+ctl+'</div>':'')+'</div>';
   }
 
@@ -2220,7 +2223,8 @@ function attachmentsOf(m) {
           '<option value="requests" selected>Can send requests</option><option value="full">Full access (own login)</option></select></div>'+
         '<div style="align-self:end"><button class="btn field-btn" type="submit" style="width:100%">Add</button></div>'+
       '</form>'+
-      '<div class="sub" style="margin-top:12px">Full access: their own login, and they see Family to-dos and the schedule (never your Personal ones). Can send requests: no login; they use the Tell Mom page below.</div>'+
+      '<div class="sub" style="margin-top:12px">The notes under each name are what Homebase remembers about them (schools, teams, coaches, lessons); it uses them to read your email. To add or fix one, tell Homebase, e.g. \u201cOwen\u2019s guitar teacher is Jessie, Tuesdays at 4.\u201d</div>'+
+      '<div class="sub" style="margin-top:8px">Full access: their own login, and they see Family to-dos and the schedule (never your Personal ones). Can send requests: no login; they use the Tell Mom page below.</div>'+
       '</div>';
     if(isOwner()){
       h+='<h2 class="lbl" style="margin-top:28px">Tell Mom page</h2><div class="card stack">'+
