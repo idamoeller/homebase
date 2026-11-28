@@ -492,7 +492,7 @@ function attachmentsOf(m) {
 <script>
 (function(){
   // Bumped with every release, so an open or cached page can tell it's out of date.
-  var APP_VERSION='20261107-1';
+  var APP_VERSION='20261128-1';
   var SUPABASE_URL = 'https://dufbnditthfnnchnvauu.supabase.co';
   var SUPABASE_KEY = 'sb_publishable_77y6hL-fIGu-iEa2DVs-ow_W-OtGtIF';
   // Read the email link's hash before the Supabase client consumes and clears it.
@@ -573,6 +573,12 @@ function attachmentsOf(m) {
   }
   function others(){ return S.members.filter(function(m){ return m.user_id!==S.me.user_id; }); }
   function isOwner(){ return S.me && S.me.role==='owner'; }
+  // The owner and full-access partners see and sort the Requests inbox (incl. requests from the owner's email).
+  function canRequests(){
+    if(isOwner()) return true;
+    if(!S.me) return false;
+    return S.people.some(function(p){ return p.user_id===S.me.user_id && p.kind==='partner' && p.access==='full'; });
+  }
   // undo (optional) adds an Undo button and keeps the toast up longer.
   function toast(msg,ms,undo){
     if(toast.later) toast.later(); // a newer action finalizes the previous one
@@ -780,6 +786,11 @@ function attachmentsOf(m) {
 
   function patchItem(id,fields,okMsg,undoable){
     var it=find(id); if(!it) return;
+    // A partner sorting one of the owner's private requests: it becomes a family item (his to-do for "My to-do") so it stays visible to him.
+    if(it.inbox && fields.inbox===false && it.visibility==='personal' && it.created_by!==uid()){
+      fields=Object.assign({},fields,{visibility:'family'});
+      if(!('assigned_to' in fields) && !fields.done && !fields.dismissed) fields.assigned_to=uid();
+    }
     var before={}; for(var k in fields){ before[k]=it[k]; it[k]=fields[k]; }
     draw();
     sb.from('items').update(fields).eq('id',id).select().single().then(function(r){
@@ -1034,7 +1045,7 @@ function attachmentsOf(m) {
     '</div>';
   }
 
-  function inboxItems(){ return S.items.filter(function(it){ return it.inbox && it.created_by===uid(); }); }
+  function inboxItems(){ var all=canRequests() && !isOwner(); return S.items.filter(function(it){ return it.inbox && (all || it.created_by===uid()); }); }
 
   function mainHTML(){
     var body;
@@ -1046,11 +1057,11 @@ function attachmentsOf(m) {
     else if(S.tab==='docs') body=docsHTML();
     else if(S.tab==='calendar') body=calendarHTML();
     else body=familyHTML();
-    var inboxN=isOwner()?inboxItems().length:0;
+    var inboxN=canRequests()?inboxItems().length:0;
     var askN=S.items.filter(needsMyAnswer).length;
     // [tab, icon, sidebar label, bottom-bar label, badge]
     var tabs=[['today','home','Today','Today',askN],['calendar','cal','Calendar','Calendar',0],['tasks','tasks','To-dos','To-dos',0],['schedule','plane','Who\'s where','',0]];
-    if(isOwner()) tabs.push(['inbox','inbox','Requests','Requests',inboxN]);
+    if(canRequests()) tabs.push(['inbox','inbox','Requests','Requests',inboxN]);
     tabs.push(['family','family','Family','Family',0]);
     // Connections lives in the sidebar (and on the Family page on phones), not the bottom bar.
     var sideTabs=tabs.concat([['docs','doc','Documents','',0],['connections','link','Connections','',0]]);
@@ -1167,7 +1178,7 @@ function attachmentsOf(m) {
     var open=S.items.filter(function(it){ return !it.done && !it.inbox && !it.dismissed && !isLater(it); });
     var asks=open.filter(needsMyAnswer).length;
     if(asks) parts.push(asks===1?'One thing needs your answer.':asks+' things need your answer.');
-    var inbox=isOwner()?inboxItems():[], famN=inbox.filter(function(it){ return it.source!=='email'; }).length, mailN=inbox.length-famN;
+    var inbox=canRequests()?inboxItems():[], famN=inbox.filter(function(it){ return it.source!=='email'; }).length, mailN=inbox.length-famN;
     if(famN) parts.push({tab:'inbox',view:'family',text:famN===1?'One family request is waiting.':famN+' family requests are waiting.'});
     if(mailN) parts.push({tab:'inbox',view:'email',text:mailN===1?'One item from your email is waiting.':mailN+' items from your email are waiting.'});
     var over=open.filter(function(it){ return isMine(it) && it.due_date && it.due_date<t; }).length;
@@ -1481,7 +1492,7 @@ function attachmentsOf(m) {
     var open=S.items.filter(function(it){ return !it.done && !it.inbox && !it.dismissed; });
     var asks=open.filter(needsMyAnswer);
     var overdue=open.filter(function(it){ return isMine(it) && it.due_date && it.due_date<t && !isLater(it); });
-    var inbox=isOwner()?inboxItems().slice().sort(function(a,b){ return (a.source==='email'?1:0)-(b.source==='email'?1:0); }):[];
+    var inbox=canRequests()?inboxItems().slice().sort(function(a,b){ return (a.source==='email'?1:0)-(b.source==='email'?1:0); }):[];
     var h='<header class="top"><div><div class="eyebrow">'+esc(new Date().toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'}))+'</div>'+
       '<h1>'+greet+', '+esc(S.me.display_name)+'</h1></div>'+
       '<button class="btn ink" data-act="new-item">Add</button></header>';
@@ -3054,7 +3065,7 @@ function attachmentsOf(m) {
   var swReady=canPush?navigator.serviceWorker.register('sw.js').then(function(){ return navigator.serviceWorker.ready; }):null;
   if(swReady) swReady.catch(function(e){ console.error(e); canPush=false; S.push.state='unsupported'; draw(); });
   // Tapping a notification opens Homebase on the right page (#go=…), or tells the open app to switch.
-  function goTo(t){ if(GO_TABS.indexOf(t)<0 || (t==='inbox' && S.me && !isOwner())) return; S.tab=t; S.menu=false; if(t==='calendar'){ if(!S.calStart) S.calStart=today(); if(!S.calMonth) S.calMonth=today().slice(0,7); ensureRange(); } }
+  function goTo(t){ if(GO_TABS.indexOf(t)<0 || (t==='inbox' && S.me && !canRequests())) return; S.tab=t; S.menu=false; if(t==='calendar'){ if(!S.calStart) S.calStart=today(); if(!S.calMonth) S.calMonth=today().slice(0,7); ensureRange(); } }
   var goMatch=location.hash.match(/^#go=(\w+)$/);
   if(goMatch){ S.tab=GO_TABS.indexOf(goMatch[1])>=0?goMatch[1]:'today'; history.replaceState(null,'',location.pathname+location.search); }
   if(canPush) navigator.serviceWorker.addEventListener('message',function(e){ if(e.data && e.data.go && S.me){ goTo(e.data.go); window.scrollTo(0,0); draw(); } });
