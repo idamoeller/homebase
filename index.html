@@ -527,7 +527,7 @@ function attachmentsOf(m) {
 <script>
 (function(){
   // Bumped with every release, so an open or cached page can tell it's out of date.
-  var APP_VERSION='20261128-11';
+  var APP_VERSION='20261128-12';
   var SUPABASE_URL = 'https://dufbnditthfnnchnvauu.supabase.co';
   var SUPABASE_KEY = 'sb_publishable_77y6hL-fIGu-iEa2DVs-ow_W-OtGtIF';
   // Read the email link's hash before the Supabase client consumes and clears it.
@@ -1717,10 +1717,9 @@ function attachmentsOf(m) {
       left+='</section>';
     }
     if(overdue.length) left+='<section class="card">'+head('Overdue',overdue.length,true)+overdue.map(itemHTML).join('')+'</section>';
-    // Your list: what's yours and due today, by time. Undated to-dos go in a collapsed Anytime card.
+    // Your list: what's yours and due today, by time. Undated to-dos live on the To-dos page only.
     var undated=open.filter(function(it){ return isMine(it) && it.due_date===t && !needsMyAnswer(it) && !isLater(it); })
       .sort(function(a,b){ return (a.due_time||'99').localeCompare(b.due_time||'99'); });
-    var anytime=open.filter(function(it){ return isMine(it) && !it.due_date && !needsMyAnswer(it) && !isLater(it); });
     // This week: yours due over the next six days, soonest first.
     var weekEnd=addDays(t,6);
     var thisWeek=open.filter(function(it){ return isMine(it) && it.due_date>t && it.due_date<=weekEnd && !needsMyAnswer(it) && !isLater(it); })
@@ -1732,11 +1731,6 @@ function attachmentsOf(m) {
     if(thisWeek.length) left+='<section class="card">'+head('This week',thisWeek.length)+
       thisWeek.slice(0,10).map(itemHTML).join('')+
       (thisWeek.length>10?'<div style="padding-top:8px"><button class="link" data-act="tab" data-v="tasks">See all '+thisWeek.length+'</button></div>':'')+
-      '</section>';
-    if(anytime.length) left+='<section class="card anytime'+(S.anytimeOpen?' open':'')+'"><button class="fold" data-act="anytime-fold" aria-expanded="'+(S.anytimeOpen?'true':'false')+'">'+
-        '<span class="lbl">Anytime</span><span class="right"><span class="n">'+anytime.length+'</span><span class="fold-hint">'+(S.anytimeOpen?'Hide':'Show')+'</span></span></button>'+
-        (S.anytimeOpen?'<div class="fold-body">'+anytime.slice(0,10).map(itemHTML).join('')+
-          (anytime.length>10?'<div style="padding-top:8px"><button class="link" data-act="tab" data-v="tasks">See all '+anytime.length+'</button></div>':'')+'</div>':'')+
       '</section>';
     // Two fixed columns: your things on the left, school and activity news always on the right.
     // With nothing of yours to show, the two news cards sit side by side instead.
