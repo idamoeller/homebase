@@ -235,6 +235,12 @@
   .topbox+.hreply,.schedbox+.hreply{margin:-8px 0 20px}
   .hbox.reqbox.inline{margin-top:10px}
   .hbox.evbox+.hreply{margin-top:-4px}
+  .dhr{display:inline-flex;align-items:center;gap:8px}
+  .dayadd{width:22px;height:22px;display:inline-grid;place-items:center;padding:0;border:1px solid var(--line);border-radius:var(--r-sm);background:transparent;
+    color:var(--muted);font-size:15px;line-height:1;cursor:pointer;transition:transform 80ms}
+  .dayadd:hover{color:var(--ink);border-color:var(--field)}
+  .dayadd:active{transform:scale(.92);background:var(--band)}
+  .sheetbox+.hreply{margin-top:-4px}
   .ctx .hbox{padding:6px;border-top:1px solid var(--line-soft);margin-top:4px}
   .ctx .hbox .hbox-send,.ctx .hbox .hbox-send:hover{display:inline-block;width:auto;text-align:center;background:var(--accent);border:1px solid var(--accent);color:var(--accent-ink);padding:0 14px;border-radius:var(--r-sm)}
   .ctx .hreply{margin:6px}
@@ -516,7 +522,7 @@ function attachmentsOf(m) {
 <script>
 (function(){
   // Bumped with every release, so an open or cached page can tell it's out of date.
-  var APP_VERSION='20261128-8';
+  var APP_VERSION='20261128-9';
   var SUPABASE_URL = 'https://dufbnditthfnnchnvauu.supabase.co';
   var SUPABASE_KEY = 'sb_publishable_77y6hL-fIGu-iEa2DVs-ow_W-OtGtIF';
   // Read the email link's hash before the Supabase client consumes and clears it.
@@ -889,6 +895,17 @@ function attachmentsOf(m) {
     if(key==='sched') return {kind:'schedule'};
     if(key==='ctx') return {kind:'day',day:(S.ctx&&S.ctx.day)||today()};
     if(key==='ev') return {kind:'event',id:S.sheet&&S.sheet.ev&&S.sheet.ev.id};
+    // The to-do and Who's where sheets: both are already listed in Homebase's context by id, so a note is enough.
+    if(key==='todo'){
+      var it=S.sheet&&S.sheet.item;
+      if(it && it.id) return {kind:'page',note:'They\'re typing in the box on one to-do, [todo '+it.id+'] \u201c'+String(it.title||'').slice(0,60)+'\u201d; \u201cthis\u201d and \u201cit\u201d mean that to-do. Change it with change_todo (dates, who, notes, done, hand it to someone), or answer.'};
+      return {kind:'page',note:'They opened the New to-do form and typed in its box instead: add what they describe (a to-do; a Homebase event if it\'s clearly an event).'};
+    }
+    if(key==='where'){
+      var sc=S.sheet&&S.sheet.sched;
+      if(sc && sc.id) return {kind:'page',note:'They\'re typing in the box on one Who\'s where entry, [where '+sc.id+']; \u201cthis\u201d and \u201cit\u201d mean that entry. Change or remove it with change_schedule / remove_schedule, or answer.'};
+      return {kind:'schedule'};
+    }
     return {kind:'request',id:key};
   }
   function ask(key){
@@ -927,6 +944,16 @@ function attachmentsOf(m) {
       if(shared) saveChat();
       if(key!=='chat') S.reply[key]={text:d.reply,tab:key==='top'?S.tab:null,undo:d.undo||null,phone:d.phone||null};
       var after=function(){
+        // The to-do and Who's where sheets show the item as it is now; a new one (or a deleted one) closes.
+        if(key==='todo' && S.sheet && S.sheet.type==='item'){
+          var cur=S.sheet.item&&S.sheet.item.id&&find(S.sheet.item.id);
+          if(cur && !cur.dismissed) S.sheet.item=JSON.parse(JSON.stringify(cur)); else if(d.changed) S.sheet=null;
+        }
+        if(key==='where' && S.sheet && S.sheet.type==='sched'){
+          var sid=S.sheet.sched&&S.sheet.sched.id, cs=null;
+          for(var si=0;si<S.schedule.length;si++) if(S.schedule[si].id===sid) cs=S.schedule[si];
+          if(cs) S.sheet.sched=JSON.parse(JSON.stringify(cs)); else if(d.changed) S.sheet=null;
+        }
         // The event sheet stays open with the event as it is now (closed if it was deleted).
         if(key==='ev' && S.sheet && S.sheet.type==='event') return eventById(evId).then(function(e){
           if(S.sheet && S.sheet.type==='event'){ if(e){ S.sheet.ev=e; } else S.sheet=null; }
@@ -948,8 +975,8 @@ function attachmentsOf(m) {
   // Busy state. The event sheet is updated in place so a half-typed form isn't redrawn away.
   function setBusy(key,on){
     if(key==='top'||key==='chat') S.busy.chat=on; else S.busy[key]=on;
-    if(key!=='ev') return draw();
-    var box=app.querySelector('[data-box="ev"]');
+    if(['ev','todo','where'].indexOf(key)<0) return draw();
+    var box=app.querySelector('[data-box="'+key+'"]');
     if(box) box.querySelectorAll('textarea,button,input').forEach(function(x){ x.disabled=on; });
     var b=box&&box.querySelector('.hbox-send'); if(b) b.textContent=on?'Working…':'Send';
   }
@@ -1007,6 +1034,8 @@ function attachmentsOf(m) {
       '<button type="button" class="x" data-act="box-x" data-id="'+esc(key)+'" aria-label="Close">×</button></div></div>';
   }
   function sendBox(key){ ask(key); }
+  // A sheet's box starts empty each time the sheet opens.
+  function resetBox(key){ delete S.reply[key]; delete S.boxChat[key]; delete S.direct[key]; delete S.dimgs[key]; }
   // The box grows with what you type (up to about a third of the screen).
   // When it's empty it's sized to its example text, so the example is never cut off.
   function growBox(t){
@@ -1068,7 +1097,8 @@ function attachmentsOf(m) {
     var open=S.items.filter(function(it){ return !it.done && !it.inbox && !it.dismissed; }), t=today(), h='';
     for(var d=from; d<=to; d=addDays(d,1)){
       var evs=dayEntries(d,open), lbl=d===t?'Today':wdShort(d)+' '+parseDay(d).toLocaleDateString(undefined,{month:'short',day:'numeric'});
-      h+='<div class="wday'+(d===t?' now':'')+'" data-day="'+d+'"><div class="dh"><span>'+esc(lbl)+'</span>'+wxHTML(d)+'</div>'+
+      h+='<div class="wday'+(d===t?' now':'')+'" data-day="'+d+'"><div class="dh"><span>'+esc(lbl)+'</span><span class="dhr">'+wxHTML(d)+
+        '<button type="button" class="dayadd" data-act="day-add" data-v="'+d+'" aria-label="Add to '+esc(dayLabel(d))+'" title="Add something">+</button></span></div>'+
         (evs.length?evs.map(function(e){ return e.html; }).join(''):'<div class="none">—</div>')+'</div>';
     }
     return '<div class="chatdays">'+h+'</div>';
@@ -1521,7 +1551,8 @@ function attachmentsOf(m) {
     for(var i=0;i<7;i++){
       var d=addDays(start,i), evs=dayEntries(d,open);
       var lbl=d===t?'Today':wdShort(d)+' '+parseDay(d).getDate();
-      h+='<div class="wday'+(d===t?' now':'')+'" data-day="'+d+'"><div class="dh"><span>'+esc(lbl)+'</span>'+wxHTML(d)+'</div>'+(evs.length?evs.map(function(x){ return x.html; }).join(''):'<div class="none">—</div>')+'</div>';
+      h+='<div class="wday'+(d===t?' now':'')+'" data-day="'+d+'"><div class="dh"><span>'+esc(lbl)+'</span><span class="dhr">'+wxHTML(d)+
+        '<button type="button" class="dayadd" data-act="day-add" data-v="'+d+'" aria-label="Add to '+esc(dayLabel(d))+'" title="Add something">+</button></span></div>'+(evs.length?evs.map(function(x){ return x.html; }).join(''):'<div class="none">—</div>')+'</div>';
     }
     return '<section class="week">'+(title?'<h2 class="lbl">'+esc(title)+'</h2>':'')+'<div class="wdays">'+h+'</div>'+mealsRowHTML(start)+'</section>';
   }
@@ -2258,6 +2289,7 @@ function attachmentsOf(m) {
     var share=S.sheet && S.sheet.share;
     return '<form class="stack" data-form="item">'+
       '<h1 style="font-size:24px">'+(share?'Add to the family to-dos':isNew?'New to-do':'Edit to-do')+'</h1>'+
+      (share?'':boxHTML('todo',isNew?'Tell Homebase, e.g. \u201csign Piper up for the recital by Friday\u201d':'Tell Homebase, e.g. \u201cmove to Tuesday, give it to Chris\u201d','sheetbox'))+
       '<div><label>What needs doing?</label><input type="text" name="title" value="'+esc(it.title||'')+'" placeholder="Sign Piper up for spring recital" required autofocus></div>'+
       '<div><label>Who can see it?</label><div class="seg">'+
         '<button type="button" data-act="set-vis" data-v="personal" class="'+(vis==='personal'?'on':'')+'">Personal</button>'+
@@ -2513,6 +2545,7 @@ function attachmentsOf(m) {
     var kind=s.kind||'travel';
     return '<form class="stack" data-form="sched">'+
       '<h1 style="font-size:24px">'+(isNew?'Add to Who\'s where':'Edit')+'</h1>'+
+      boxHTML('where',isNew?'Tell Homebase, e.g. \u201cChicago Dec 10 to 12\u201d':'Tell Homebase, e.g. \u201cI\u2019m back a day early\u201d','sheetbox')+
       '<div><label>Who?</label><div class="whopick">'+peopleSorted().map(function(p){
         var on=isNew?p===selfPerson():schedWho(s).indexOf(p)>=0;
         return '<label'+cvar(colorOf(p))+'><input type="checkbox" name="who" value="'+p.id+'"'+(on?' checked':'')+'><span>'+esc(p.name)+'</span></label>';
@@ -2658,6 +2691,13 @@ function attachmentsOf(m) {
         cf.color.value=v||''; cf.querySelectorAll('.evsw').forEach(function(b){ b.classList.toggle('on',b===el); }); break;
       case 'ev-unmove': var evu=findEvent(id); if(evu) unmoveEvent(evu); break;
       case 'box-send': sendBox(id); break;
+      case 'day-add':
+        // Same as right-clicking the day (phones and iPads have no right-click).
+        var ra=el.getBoundingClientRect(); delete S.boxChat.ctx; delete S.reply.ctx;
+        // on a phone it sits near the top, where the keyboard can't cover it
+        var narrow=window.innerWidth<600;
+        S.ctx={kind:'blank',day:v,x:narrow?Math.max(8,(window.innerWidth-340)/2):Math.max(8,Math.min(ra.right-340,window.innerWidth-350)),y:narrow?64:Math.max(8,Math.min(ra.bottom+4,window.innerHeight-240))};
+        draw(); var dct=app.querySelector('textarea[data-direct="ctx"]'); if(dct) dct.focus(); break;
       case 'box-x': delete S.reply[id]; delete S.boxChat[id]; draw(); break;
       case 'box-undo': var bu=id==='chat'?(S.chat[S.chat.length-1]||{}).undo:S.reply[id]&&S.reply[id].undo; if(bu) undoOps(bu); break;
       case 'box-phone': var bp=id==='chat'?(S.chat[S.chat.length-1]||{}).phone:S.reply[id]&&S.reply[id].phone; if(bp&&bp[+v]) openInCalendar(bp[+v]); break;
@@ -2717,8 +2757,8 @@ function attachmentsOf(m) {
       case 'dimg-x': if(S.dimgs[id]){ S.dimgs[id].splice(+v,1); draw(); } break;
       case 'brief-go': S.tab=v; S.inboxView=el.getAttribute('data-view')||'all'; window.scrollTo(0,0); draw(); break;
       case 'refresh': loadAll(); break;
-      case 'new-item': S.sheet={type:'item',item:{visibility:'personal'}}; draw(); focusTitle(); break;
-      case 'edit': S.sheet={type:'item',item:JSON.parse(JSON.stringify(it))}; draw(); break;
+      case 'new-item': resetBox('todo'); S.sheet={type:'item',item:{visibility:'personal'}}; draw(); var nb=app.querySelector('textarea[data-direct="todo"]'); if(nb) nb.focus(); else focusTitle(); break;
+      case 'edit': resetBox('todo'); S.sheet={type:'item',item:JSON.parse(JSON.stringify(it))}; draw(); break;
       case 'close-sheet':
         var wasGmail=S.sheet&&S.sheet.type==='gmail';
         S.sheet=null; draw();
@@ -2754,8 +2794,8 @@ function attachmentsOf(m) {
         for(var si=0;si<S.sorted.length;si++) if(S.sorted[si].id===id){ unsort(id,S.sorted[si].before); break; }
         break;
       case 'undo': var u=S.undo; clearTimeout(toast.t); S.toast=''; S.undo=null; toast.later=null; if(u) u(); else draw(); break;
-      case 'new-sched': S.sheet={type:'sched',sched:{}}; draw(); break;
-      case 'edit-sched':
+      case 'new-sched': resetBox('where'); S.sheet={type:'sched',sched:{}}; draw(); break;
+      case 'edit-sched': resetBox('where');
         for(var i=0;i<S.schedule.length;i++) if(S.schedule[i].id===id) S.sheet={type:'sched',sched:JSON.parse(JSON.stringify(S.schedule[i]))};
         draw(); break;
       case 'del-sched':
