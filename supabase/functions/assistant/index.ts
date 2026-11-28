@@ -1,5 +1,7 @@
-// Homebase — "Ask Homebase": a chat that knows your to-dos, requests, calendar and schedule, and can change them.
-//   POST {messages:[{role:'user'|'assistant', content}]} → {reply, changed}
+// Homebase — the brain behind every Tell Homebase box: knows your to-dos, requests, calendar and schedule, and can change them.
+//   POST {messages:[{role:'user'|'assistant', content, images?}], focus?} → {reply, changed, undo?, phone?}
+//     focus says which box they typed in: {kind:'request', id} | {kind:'event', id} | {kind:'day', day} | {kind:'schedule'} | {kind:'page', note}
+//   POST {undo:[…]} → puts back everything one answer changed (the list it returned as undo).
 // It reads and writes with the signed-in person's own login, so it only sees and changes what they could in the app.
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import Anthropic from "npm:@anthropic-ai/sdk@1.3.0";
@@ -47,6 +49,7 @@ const TOOL_DEFS = [
       title: S("Event title"), date: S("YYYY-MM-DD (first date if weekly)"), start: S("HH:MM 24-hour; leave out for all day"), end: S("HH:MM 24-hour"),
       location: S("Place"), person: S("Who it's for: one family name"), visibility: { type: "string", enum: ["family", "personal"] },
       notes: S("Details"), weekly_until: S("YYYY-MM-DD: repeat every week through this date. If they say weekly with no end, use 12 weeks and say so."),
+      on_phone: { type: "boolean", description: "Only when they explicitly name their phone, iPhone, Apple, iCloud, Google or Outlook calendar: it still goes on the Homebase calendar, and Homebase shows them a button to add it to their phone too." },
     } },
   },
   {
@@ -55,6 +58,7 @@ const TOOL_DEFS = [
     input_schema: { type: "object", additionalProperties: false, required: ["event_id"], properties: {
       event_id: S("id from [event …]"), title: S("New title"), date: S("YYYY-MM-DD"), start: S("HH:MM, or \"none\" for all day"), end: S("HH:MM"),
       location: S("Place"), person: S("One family name, or \"none\""), notes: S("Replace the details"),
+      series: { type: "boolean", description: "Synced weekly events only: give this new start (and end, place) to every week of the series from this date on" },
     } },
   },
   {
@@ -160,8 +164,8 @@ const TOOL_DEFS = [
 ];
 
 // deno-lint-ignore no-explicit-any
-function makeTools(ctx: { db: any; me: string; hid: string; today: string; people: any[]; members: any[]; docs: any[]; links: Set<string> }) {
-  const { db, me, hid, people, members } = ctx;
+function makeTools(ctx: { db: any; me: string; hid: string; today: string; people: any[]; members: any[]; docs: any[]; links: Set<string>; log: any[]; phone: any[] }) {
+  const { db, me, hid, people, members, log } = ctx;
   const nm = (s: unknown) => String(s ?? "").trim().toLowerCase();
   const DATE = /^\d{4}-\d{2}-\d{2}$/, TIME = /^\d{2}:\d{2}$/;
   const personId = (s: string) => people.find((p) => nm(p.name) === nm(s))?.id;
@@ -185,6 +189,13 @@ function makeTools(ctx: { db: any; me: string; hid: string; today: string; peopl
     p_household: hid, p_id: id, p_title: e.title, p_date: e.date, p_start: e.start || null, p_end: e.end || null,
     p_location: e.location || null, p_notes: e.notes || null, p_person: e.person_id || null, p_visibility: e.visibility || "family",
   });
+
+  // What an event looks like now, in the shape save_homebase_event takes (to put it back).
+  // deno-lint-ignore no-explicit-any
+  const hbSnap = (e: any) => ({ title: e.title, date: e.start_date, start: e.all_day || !e.starts_at ? null : homeHM(e.starts_at),
+    end: e.all_day || !e.ends_at ? null : homeHM(e.ends_at), location: e.location, notes: e.description, person_id: e.person_id, visibility: e.visibility });
+  // deno-lint-ignore no-explicit-any
+  const noteSnap = (n: any) => n ? { title: n.title, note: n.note, drop_off: n.drop_off, pick_up: n.pick_up, hidden: n.hidden, arrive_at: n.arrive_at, uniform: n.uniform, color: n.color } : null;
 
   const KINDS = ["travel", "office_drive", "office_boat", "wfh", "off"];
   const whoIds = (w: unknown) => [...new Set((Array.isArray(w) ? w : []).map((x) => personId(String(x))).filter(Boolean))] as string[];
@@ -298,7 +309,9 @@ function makeTools(ctx: { db: any; me: string; hid: string; today: string; peopl
       if (!who.length && self) who.push(self.id);
       const { data, error } = await db.from("schedule").insert({ household_id: hid, person_ids: who, kind: a.kind, start_date: a.start_date, end_date: end,
         place: a.place ? clip(a.place, 100) : null, note: a.note ? clip(a.note, 300) : null }).select("id").single();
-      return error ? fail(error.message) : { ok: true, id: data.id };
+      if (error) return fail(error.message);
+      log.push({ op: "sched_delete", id: data.id });
+      return { ok: true, id: data.id };
     },
     // deno-lint-ignore no-explicit-any
     async change_schedule(a: any) {
@@ -315,14 +328,18 @@ function makeTools(ctx: { db: any; me: string; hid: string; today: string; peopl
       if (((f.end_date ?? s.end_date) as string) < start) f.end_date = start;
       if (!Object.keys(f).length) return fail("nothing to change");
       const { error } = await db.from("schedule").update(f).eq("id", s.id);
-      return error ? fail(error.message) : { ok: true };
+      if (error) return fail(error.message);
+      log.push({ op: "sched_update", id: s.id, row: Object.fromEntries(Object.keys(f).map((k) => [k, s[k]])) });
+      return { ok: true };
     },
     // deno-lint-ignore no-explicit-any
     async remove_schedule(a: any) {
       const s = await mineSched(a.entry_id);
       if (!s) return fail("no such entry");
       const { error } = await db.from("schedule").delete().eq("id", s.id);
-      return error ? fail(error.message) : { ok: true };
+      if (error) return fail(error.message);
+      log.push({ op: "sched_insert", row: s });
+      return { ok: true };
     },
     // deno-lint-ignore no-explicit-any
     async find_events(a: any) {
@@ -349,29 +366,45 @@ function makeTools(ctx: { db: any; me: string; hid: string; today: string; peopl
       const dates: string[] = [];
       for (let d = a.date; d <= until && dates.length < 52; d = addDays(d, 7)) dates.push(d);
       for (const d of dates) {
-        const { error } = await saveHb({ ...base, date: d }, null);
+        const { data, error } = await saveHb({ ...base, date: d }, null);
         if (error) return fail(error.message);
+        if (data?.id) log.push({ op: "hb_delete", id: data.id });
       }
-      return { ok: true, added: dates.length, first: dates[0], last: dates[dates.length - 1] };
+      if (a.on_phone && ctx.phone.length < 3) ctx.phone.push({ title: a.title, date: a.date, start: base.start || "", end: base.end || "", location: a.location || "", notes: a.notes || "" });
+      return { ok: true, added: dates.length, first: dates[0], last: dates[dates.length - 1], ...(a.on_phone ? { phone: "Homebase will show them a button to add it to their phone" } : {}) };
     },
     // deno-lint-ignore no-explicit-any
     async change_event(a: any) {
       const e = await getEvent(a.event_id);
       if (!e) return fail("no such event");
       if (!String(e.uid || "").startsWith("hb-")) {
+        if (a.series) {
+          // Every week from this one on (same calendar, title, weekday and start time) gets the new time.
+          if (e.all_day || !e.starts_at || !TIME.test(a.start || "")) return fail("a series change needs a new start HH:MM on a timed weekly event");
+          const { data: n, error } = await db.rpc("move_series", { p_event: e.id, p_start: a.start, p_end: TIME.test(a.end || "") ? a.end : null, p_location: a.location || null });
+          if (error) return fail(error.message);
+          log.push({ op: "series", id: e.id, start: homeHM(e.starts_at), end: e.ends_at ? homeHM(e.ends_at) : null });
+          return { ok: true, dates_moved: n };
+        }
+        const before = await noteOf(e);
         // Synced: a Homebase move (the original calendar isn't changed; each sync keeps it).
         const st = a.start === "none" ? null : TIME.test(a.start || "") ? a.start : e.all_day ? null : homeHM(e.starts_at);
         const en = TIME.test(a.end || "") ? a.end : (a.start !== undefined || e.all_day || !e.ends_at) ? null : homeHM(e.ends_at);
         const { error } = await db.rpc("move_event", { p_event: e.id, p_date: DATE.test(a.date || "") ? a.date : e.start_date,
           p_start: st, p_end: en, p_location: a.location ?? e.location ?? "" });
-        return error ? fail(error.message) : { ok: true, note: "moved in Homebase; title and notes on synced events go through set_event_details" };
+        if (error) return fail(error.message);
+        const w = hbSnap(e);
+        log.push(before?.moved ? { op: "move", id: e.id, date: w.date, start: w.start, end: w.end, location: e.location || "" } : { op: "unmove", id: e.id });
+        return { ok: true, note: "moved in Homebase; title and notes on synced events go through set_event_details" };
       }
       const start = a.start === "none" ? null : TIME.test(a.start || "") ? a.start : e.all_day ? null : homeHM(e.starts_at);
       const end = TIME.test(a.end || "") ? a.end : (a.start !== undefined || e.all_day || !e.ends_at) ? null : homeHM(e.ends_at);
       const p = a.person === undefined ? e.person_id : nm(a.person) === "none" ? null : personId(a.person) || e.person_id;
       const { error } = await saveHb({ title: a.title || e.title, date: DATE.test(a.date || "") ? a.date : e.start_date, start, end,
         location: a.location ?? e.location, notes: a.notes ?? e.description, person_id: p, visibility: e.visibility }, e.id);
-      return error ? fail(error.message) : { ok: true };
+      if (error) return fail(error.message);
+      log.push({ op: "hb_restore", id: e.id, ev: hbSnap(e) });
+      return { ok: true };
     },
     // deno-lint-ignore no-explicit-any
     async remove_event(a: any) {
@@ -379,10 +412,15 @@ function makeTools(ctx: { db: any; me: string; hid: string; today: string; peopl
       if (!e) return fail("no such event");
       if (String(e.uid || "").startsWith("hb-")) {
         const { error } = await db.rpc("delete_homebase_event", { p_id: e.id });
-        return error ? fail(error.message) : { ok: true, deleted: true };
+        if (error) return fail(error.message);
+        log.push({ op: "hb_recreate", ev: hbSnap(e) });
+        return { ok: true, deleted: true };
       }
+      const old = await noteOf(e);
       const { error } = await upsertNote(e, { hidden: true });
-      return error ? fail(error.message) : { ok: true, hidden: true };
+      if (error) return fail(error.message);
+      log.push({ op: "note", connection_id: e.connection_id, uid: e.uid, row: noteSnap(old) });
+      return { ok: true, hidden: true };
     },
     // deno-lint-ignore no-explicit-any
     async set_event_details(a: any) {
@@ -408,12 +446,16 @@ function makeTools(ctx: { db: any; me: string; hid: string; today: string; peopl
           updated_at: new Date().toISOString() };
         const { error } = await db.from("event_rules").upsert(rule, { onConflict: "connection_id,title,dow,start_time" });
         if (error) return fail(error.message);
+        log.push({ op: "rule", key: { connection_id: rule.connection_id, title: rule.title, dow: rule.dow, start_time: rule.start_time },
+          row: oldRule ? { drop_off: oldRule.drop_off, pick_up: oldRule.pick_up } : null });
         f.drop_off = null; f.pick_up = null;
       }
       const old = await noteOf(e);
       if (a.note) f.note = (old?.note ? old.note + "\n" : "") + clip(a.note, 500);
       const { error } = await upsertNote(e, f);
-      return error ? fail(error.message) : { ok: true };
+      if (error) return fail(error.message);
+      log.push({ op: "note", connection_id: e.connection_id, uid: e.uid, row: noteSnap(old) });
+      return { ok: true };
     },
     // deno-lint-ignore no-explicit-any
     async add_todo(a: any) {
@@ -424,8 +466,10 @@ function makeTools(ctx: { db: any; me: string; hid: string; today: string; peopl
         due_date: DATE.test(a.due_date || "") ? a.due_date : null, due_time: TIME.test(a.due_time || "") ? a.due_time : null,
         start_date: DATE.test(a.start_date || "") ? a.start_date : null, person_id: a.person ? personId(a.person) || null : null,
         visibility: a.family || assigned ? "family" : "personal", assigned_to: assigned, kind: "task" };
-      const { error } = await db.from("items").insert(row);
-      return error ? fail(error.message) : { ok: true };
+      const { data, error } = await db.from("items").insert(row).select("id").single();
+      if (error) return fail(error.message);
+      log.push({ op: "todo_delete", id: data.id });
+      return { ok: true };
     },
     // deno-lint-ignore no-explicit-any
     async change_todo(a: any) {
@@ -450,7 +494,9 @@ function makeTools(ctx: { db: any; me: string; hid: string; today: string; peopl
       if (f.done) f.inbox = false;
       if (!Object.keys(f).length) return fail("nothing to change");
       const { error } = await db.from("items").update(f).eq("id", it.id);
-      return error ? fail(error.message) : { ok: true };
+      if (error) return fail(error.message);
+      log.push({ op: "todo_update", id: it.id, row: Object.fromEntries(Object.keys(f).map((k) => [k, it[k]])) });
+      return { ok: true };
     },
   };
 
@@ -469,6 +515,48 @@ function makeTools(ctx: { db: any; me: string; hid: string; today: string; peopl
   }
 }
 
+// Put back what one answer changed: its undo list, last change first. Runs with their own login, so it can only
+// do what they could do in the app; every op only touches the columns Homebase itself changed.
+const TODO_COLS = ["title", "due_date", "due_time", "start_date", "person_id", "notes", "done", "dismissed", "inbox", "visibility", "assigned_to"];
+const SCHED_COLS = ["kind", "person_ids", "start_date", "end_date", "place", "note"];
+const NOTE_COLS = ["title", "note", "drop_off", "pick_up", "hidden", "arrive_at", "uniform", "color"];
+// deno-lint-ignore no-explicit-any
+const pick = (o: any, cols: string[]) => Object.fromEntries(cols.filter((k) => o && k in o).map((k) => [k, o[k]]));
+// deno-lint-ignore no-explicit-any
+async function runUndo(db: any, hid: string, ops: any[]) {
+  const errors: string[] = [];
+  for (const o of ops.slice(0, 120).reverse()) {
+    // deno-lint-ignore no-explicit-any
+    let r: any = { error: null };
+    const ev = o.ev || {};
+    const hb = (id: string | null) => db.rpc("save_homebase_event", { p_household: hid, p_id: id, p_title: ev.title, p_date: ev.date, p_start: ev.start || null,
+      p_end: ev.end || null, p_location: ev.location || null, p_notes: ev.notes || null, p_person: ev.person_id || null, p_visibility: ev.visibility || "family" });
+    if (o.op === "hb_delete") r = await db.rpc("delete_homebase_event", { p_id: o.id });
+    else if (o.op === "hb_restore") r = await hb(o.id);
+    else if (o.op === "hb_recreate") r = await hb(null);
+    else if (o.op === "unmove") r = await db.rpc("unmove_event", { p_event: o.id });
+    else if (o.op === "move") r = await db.rpc("move_event", { p_event: o.id, p_date: o.date, p_start: o.start || null, p_end: o.end || null, p_location: o.location || "" });
+    else if (o.op === "series") r = await db.rpc("move_series", { p_event: o.id, p_start: o.start, p_end: o.end || null, p_location: null });
+    else if (o.op === "note") {
+      const row = { household_id: hid, connection_id: o.connection_id, uid: o.uid, title: null, note: null, drop_off: null, pick_up: null, hidden: false,
+        arrive_at: null, uniform: null, color: null, ...pick(o.row, NOTE_COLS), updated_at: new Date().toISOString() };
+      r = await db.from("event_notes").upsert(row, { onConflict: "connection_id,uid" });
+    } else if (o.op === "rule") {
+      const k = o.key || {};
+      r = o.row
+        ? await db.from("event_rules").upsert({ household_id: hid, connection_id: k.connection_id, title: k.title, dow: k.dow, start_time: k.start_time,
+          drop_off: o.row.drop_off ?? null, pick_up: o.row.pick_up ?? null, updated_at: new Date().toISOString() }, { onConflict: "connection_id,title,dow,start_time" })
+        : await db.from("event_rules").delete().eq("household_id", hid).eq("connection_id", k.connection_id).eq("title", k.title).eq("dow", k.dow).eq("start_time", k.start_time);
+    } else if (o.op === "sched_delete") r = await db.from("schedule").delete().eq("id", o.id).eq("household_id", hid);
+    else if (o.op === "sched_update") r = await db.from("schedule").update(pick(o.row, SCHED_COLS)).eq("id", o.id).eq("household_id", hid);
+    else if (o.op === "sched_insert") r = await db.from("schedule").insert({ id: o.row?.id, household_id: hid, ...pick(o.row, SCHED_COLS) });
+    else if (o.op === "todo_delete") r = await db.from("items").delete().eq("id", o.id).eq("household_id", hid);
+    else if (o.op === "todo_update") r = await db.from("items").update(pick(o.row, TODO_COLS)).eq("id", o.id).eq("household_id", hid);
+    if (r?.error) errors.push(r.error.message);
+  }
+  return errors;
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "use POST" }, 405);
@@ -483,8 +571,16 @@ Deno.serve(async (req) => {
   if (!u?.user) return json({ error: "sign in first" }, 401);
   const me = u.user.id;
 
-  let body: { messages?: { role: string; content: string; images?: string[] }[] } = {};
+  // deno-lint-ignore no-explicit-any
+  let body: { messages?: { role: string; content: string; images?: string[] }[]; focus?: any; undo?: any[] } = {};
   try { body = await req.json(); } catch { return json({ error: "bad json" }, 400); }
+  if (Array.isArray(body.undo)) {
+    const { data: mem } = await db.from("members").select("household_id").eq("user_id", me).maybeSingle();
+    if (!mem) return json({ error: "not in a household" }, 403);
+    const errors = await runUndo(db, mem.household_id, body.undo);
+    if (errors.length) console.error("assistant undo", errors.join("; "));
+    return json({ ok: !errors.length, error: errors.length ? "Couldn't put everything back: " + errors[0] : undefined });
+  }
   // Keep the last dozen turns, each a sensible length. A user turn can carry up to 4 pictures (screenshots, photos)
   // as data: URLs; they go to Claude as image blocks ahead of the text.
   const IMG = /^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=]+)$/;
@@ -563,7 +659,7 @@ Deno.serve(async (req) => {
   };
   // Unsorted requests are listed on their own (they aren't to-dos yet).
   const todos = (items || []).filter((i) => !i.inbox);
-  const waiting = (items || []).filter((i) => i.inbox && i.created_by === me);
+  const waiting = (items || []).filter((i) => i.inbox);
   const evLines = (events || []).flatMap((e) => {
     const n = noteOf.get(e.connection_id + "|" + e.uid);
     if (n?.hidden) return [];
@@ -596,6 +692,60 @@ Deno.serve(async (req) => {
     `- ${String(n.email_date).slice(0, 10)} ${n.category === "activity" ? "activity" : "school"} news from ${clip(n.source, 60)}${n.person ? " (" + clip(n.person, 30) + ")" : ""}: ${clip(n.subject, 120)}` +
     (Array.isArray(n.bullets) && n.bullets.length ? " — " + n.bullets.map((b: unknown) => clip(typeof b === "string" ? b : JSON.stringify(b), 200)).join("; ") : "") + (n.link ? ` (${n.link})` : ""));
   const connLines = (conns || []).filter((c) => c.kind !== "homebase").map((c) => `- ${c.name} (${c.kind === "gmail" ? "email reader" : "calendar"}${c.person_id && personName.get(c.person_id) ? ", " + personName.get(c.person_id) : ""})`);
+
+  // Which box they typed in, so "this", "it" and "that day" mean what's in front of them.
+  const f = body.focus || {};
+  const evLine = (e: NonNullable<typeof events>[number] | Record<string, any>) => `- [event ${e.id}${String(e.uid || "").startsWith("hb-") ? ", made in Homebase" : ", synced calendar"}] ` +
+    `${weekday(e.start_date)}${e.all_day || !e.starts_at ? " (all day)" : " " + hhmm(e.starts_at) + (e.ends_at ? "–" + hhmm(e.ends_at) : "")} ${clip(e.title, 120)}` +
+    `${e.location ? " @ " + clip(e.location, 80) : ""}${e.person_id && personName.get(e.person_id) ? " (for " + personName.get(e.person_id) + ")" : ""}`;
+  const near = async (from: string, to: string) => {
+    const { data } = await db.from("events").select("id,uid,title,location,all_day,starts_at,ends_at,start_date,person_id").eq("household_id", hid)
+      .gte("end_date", from).lte("start_date", to).order("start_date").order("starts_at").limit(150);
+    return (data || []).map(evLine).join("\n") || "(nothing)";
+  };
+  const hasPics = messages.some((m) => Array.isArray(m.content));
+  let focusText = "";
+  if (f.kind === "request" && typeof f.id === "string") {
+    const { data: it } = await db.from("items").select("*").eq("id", f.id).eq("household_id", hid).maybeSingle();
+    if (it) {
+      const d0 = it.due_date || today, from = it.due_date ? addDays(d0, -3) : today, to = addDays(d0, hasPics ? 60 : it.due_date ? 7 : 14);
+      focusText = `They're typing in the box on ONE request in Requests ([todo ${it.id}]); "this" and "it" mean this request. ` +
+        `Sort it the way they say with change_todo (mine, family, assign_to, done, dismiss, dates, who it's for). If they only ask a question about it, just answer. ` +
+        `If they want it on the calendar, use its date, time and place unless they say otherwise, and after adding it, also take it out of Requests (change_todo done: true) unless they want it kept or on their to-dos. ` +
+        `Before adding, look at the events listed here: if the request is about one of them (a changed time or place, a cancellation, the same practice/game/lesson that day), ` +
+        `change that event with change_event (series: true if it's every week from now on) instead of adding a second copy; prefer the synced one if two are the same; remove_event only when it's cancelled. ` +
+        `For several events (a schedule, "all the games" in a screenshot), add each one. If they say to deal with it later ("next week", "remind me Monday"), set start_date and sort it mine.\n` +
+        `The request: ${clip(it.title, 200)} | due ${it.due_date ? weekday(it.due_date) + " (" + it.due_date + ")" : "no date"}${it.due_time ? " at " + String(it.due_time).slice(0, 5) : ""}` +
+        ` | for ${personName.get(it.person_id) || "not set"} | from ${it.from_name || "someone"}${it.source === "email" ? " (read from an email)" : ""}\nIts notes: ${clip(it.notes, 1500) || "(none)"}\n` +
+        `Calendar from ${from} to ${to}:\n${await near(from, to)}`;
+    }
+  } else if (f.kind === "event" && typeof f.id === "string") {
+    const { data: e } = await db.from("events").select("*").eq("id", f.id).eq("household_id", hid).maybeSingle();
+    if (e) {
+      const n = noteOf.get(e.connection_id + "|" + e.uid), rule = !e.all_day && e.starts_at ? ruleOf.get(seriesKey(e)) : undefined;
+      const hb = String(e.uid || "").startsWith("hb-");
+      focusText = `They're typing in the box on ONE event's details ([event ${e.id}]); "this", "it" and "this game" mean this event. ` +
+        (hb ? `It was made in Homebase, so change_event can change anything on it. `
+            : `It's from a synced calendar: change_event can move it inside Homebase (date, start, end, location; the original calendar isn't touched), ` +
+              `and to change the time of every week from now on use change_event with series: true. Title, notes, color, arrival and uniform go through set_event_details. `) +
+        `Drivers ("Chris drives", "Grandma picks up every week") go through set_event_details (every_week: true when they say every week). ` +
+        `Reminders about it ("remind me to pack shin guards") are add_todo with a date before the event. If they only ask a question, just answer.\n` +
+        `The event: ${evLine(e).slice(2)}${e.description ? "\nIts description: " + clip(e.description, 1200) : ""}` +
+        `\nDriving: ${personName.get(n?.drop_off || rule?.drop_off) || "not set"}; picking up: ${personName.get(n?.pick_up || rule?.pick_up) || "not set"}${rule ? " (weekly rule)" : ""}` +
+        `${n?.note ? "\nHomebase note: " + clip(n.note, 600) : ""}${n?.color ? "\nColor: " + n.color : ""}`;
+    }
+  } else if (f.kind === "day" && /^\d{4}-\d{2}-\d{2}$/.test(f.day || "")) {
+    focusText = `They right-clicked or tapped ${weekday(f.day)} (${f.day}) on the calendar and typed what to add: usually a to-do or a Homebase calendar event (several when they ask for several or a screenshot lists several). ` +
+      `Use ${f.day} unless they name another day. Don't add an event that's already on the calendar (same thing, same day); say so instead.\n` +
+      `Calendar from ${addDays(f.day, -1)} for two weeks:\n${await near(addDays(f.day, -1), addDays(f.day, 14))}`;
+  } else if (f.kind === "schedule") {
+    focusText = `They're typing in the box on the Who's where page (trips, office days, WFH, days off): add, change or remove Who's where entries the way they say. ` +
+      `"Office" with no way of getting there = office_drive; a run of work days is weekdays only unless they say otherwise. When they point at something on their calendar ` +
+      `("my trip on the 9th", "add my flights"), read it off the calendar (find_events past three weeks) and put flight and hotel details in the note.`;
+  } else if (f.kind === "page" && typeof f.note === "string") {
+    focusText = clip(f.note, 300);
+  }
+  const boxRule = f.kind ? `\n\nRight now: ${focusText || "they're typing in a Tell Homebase box."} Keep the reply to a sentence or two (say what you did, or answer); no headings.\n\n` : "";
 
   const system = instrText +
     `You are Homebase, a calm, practical chief of staff for ${member.display_name}'s family. Today is ${weekday(today)} (${today}, ${HOME_TZ}). ` +
@@ -647,11 +797,14 @@ Deno.serve(async (req) => {
     `Documents (${(docs || []).length}; open with read_document):\n${docLines.join("\n") || "(none saved)"}\n\n` +
     `Dinner plan, last week to three weeks ahead:\n${mealLines.join("\n") || "(nothing planned)"}\n\n` +
     `School and activity news, last three weeks:\n${newsLines.join("\n") || "(none)"}\n\n` +
-    `Connected calendars and email readers:\n${connLines.join("\n") || "(none)"}`;
+    `Connected calendars and email readers:\n${connLines.join("\n") || "(none)"}` + boxRule;
 
   // The links they've sent in this conversation (open_link adds the ones on pages it opens).
   const links = new Set((body.messages || []).filter((m) => m.role === "user" && typeof m.content === "string").slice(-12).flatMap((m) => findUrls(m.content.slice(0, 4000))));
-  const tools = makeTools({ db, me, hid, today, people: people || [], members: members || [], docs: docs || [], links });
+  // deno-lint-ignore no-explicit-any
+  const log: any[] = [], phone: any[] = [];
+  const tools = makeTools({ db, me, hid, today, people: people || [], members: members || [], docs: docs || [], links, log, phone });
+  const done = (reply: string) => json({ reply, changed: log.length > 0, ...(log.length ? { undo: log } : {}), ...(phone.length ? { phone } : {}) });
   try {
     const client = new Anthropic({ apiKey });
     // deno-lint-ignore no-explicit-any
@@ -685,11 +838,11 @@ Deno.serve(async (req) => {
       }
       convo.push({ role: "user", content: results });
     }
-    if (res.stop_reason === "refusal") return json({ reply: "I can't help with that one.", changed });
+    if (res.stop_reason === "refusal") return done("I can't help with that one.");
     // deno-lint-ignore no-explicit-any
     const reply = (res.content || []).filter((b: any) => b.type === "text").map((b: any) => b.text).join("").trim();
     if (!reply) console.error("assistant: empty reply", res.stop_reason, JSON.stringify(res.usage));
-    return json({ reply: reply || (changed ? "Done." : "Sorry, I didn't get an answer that time. Try asking again."), changed });
+    return done(reply || (changed ? "Done." : "Sorry, I didn't get an answer that time. Try asking again."));
   } catch (e) {
     console.error("assistant", e instanceof Error ? e.message : e);
     return json({ error: "Couldn't reach Claude just now. Try again in a minute." }, 502);

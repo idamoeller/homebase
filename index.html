@@ -69,8 +69,10 @@
   .navlink.on{background:var(--surface);border-color:var(--line);color:var(--ink);font-weight:600}
   .navlink .n{margin-left:auto;font-size:12px;color:var(--warn);font-weight:600}
   .side .grow{flex:1}
-  .legend{display:flex;flex-direction:column;gap:7px;padding:0 10px 16px;font-size:13px;color:var(--muted)}
-  .legend div{display:flex;align-items:center;gap:8px}
+  /* Who's which color: one quiet line on the Calendar, a list on Settings. */
+  .legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--muted);margin:0 0 12px}
+  .legend div{display:flex;align-items:center;gap:6px}
+  .legend.list{flex-direction:column;gap:8px;font-size:14px;color:var(--ink);margin:0}
   .sq{width:10px;height:10px;flex:none}
 
   h1,h2{margin:0;font-weight:500}
@@ -104,6 +106,7 @@
   .chat .msg.wait{color:var(--muted)}
   .chat .msg.bot h3{font-size:15px;font-weight:600;margin:10px 0 4px}
   .chat .msg.bot{min-width:0}
+  .chat .msgx{display:flex;gap:14px;margin-top:6px;font-size:13px}
   .mdtable{overflow-x:auto;margin:4px 0 10px}
   .mdtable table{border-collapse:collapse;font-size:14px;min-width:100%}
   .mdtable th,.mdtable td{border:1px solid var(--line);padding:6px 9px;text-align:left;vertical-align:top}
@@ -234,6 +237,9 @@
   .hbox.evbox+.hreply{margin-top:-4px}
   .ctx .hbox{padding:6px;border-top:1px solid var(--line-soft);margin-top:4px}
   .ctx .hbox .hbox-send,.ctx .hbox .hbox-send:hover{display:inline-block;width:auto;text-align:center;background:var(--accent);border:1px solid var(--accent);color:var(--accent-ink);padding:0 14px;border-radius:var(--r-sm)}
+  .ctx .hreply{margin:6px}
+  .ctx .hreply button{display:inline;width:auto;padding:0;background:none}
+  .ctx .hreply button.link{color:var(--accent)}
   .ctx .chatimgs button{width:20px;padding:0;text-align:center;border-radius:50%}
   .ctx .hbox .attach{border:1px solid var(--field)}
   .item.req .tag{align-self:start}
@@ -510,7 +516,7 @@ function attachmentsOf(m) {
 <script>
 (function(){
   // Bumped with every release, so an open or cached page can tell it's out of date.
-  var APP_VERSION='20261128-7';
+  var APP_VERSION='20261128-8';
   var SUPABASE_URL = 'https://dufbnditthfnnchnvauu.supabase.co';
   var SUPABASE_KEY = 'sb_publishable_77y6hL-fIGu-iEa2DVs-ow_W-OtGtIF';
   // Read the email link's hash before the Supabase client consumes and clears it.
@@ -561,7 +567,7 @@ function attachmentsOf(m) {
   var S = {
     session:null, loading:true, authMode:'in', authEmail:'', authMsg:'', recovering:fromRecoveryLink,
     authErr:emailLinkFailed?'That email link has expired or was already used. If you need a new password, use "Forgot your password?" below.':'',
-    household:null, me:null, instr:[], members:[], people:[], items:[], schedule:[], connections:[], events:[], syncing:{}, watch:[], news:[], inboxView:'all', meals:{}, erules:{}, docs:[], docWho:'all', docQ:'', uploading:0, enotes:{}, ctx:null, sorted:loadSorted(), direct:{}, dimgs:{}, reply:{}, directBusy:{}, ctxBusy:false, chat:loadChat(), anytimeOpen:(function(){ try{ return !!localStorage.getItem('hb-anytime'); }catch(e){ return false; } })(), chatBusy:false, wx:{}, geo:{}, calView:'week', calStart:null, calMonth:null, evFrom:null, evTo:null,
+    household:null, me:null, instr:[], members:[], people:[], items:[], schedule:[], connections:[], events:[], syncing:{}, watch:[], news:[], inboxView:'all', meals:{}, erules:{}, docs:[], docWho:'all', docQ:'', uploading:0, enotes:{}, ctx:null, sorted:loadSorted(), direct:{}, dimgs:{}, reply:{}, busy:{}, boxChat:{}, chat:loadChat(), anytimeOpen:(function(){ try{ return !!localStorage.getItem('hb-anytime'); }catch(e){ return false; } })(), wx:{}, geo:{}, calView:'week', calStart:null, calMonth:null, evFrom:null, evTo:null,
     tab:'today', view:'mine', sheet:null, toast:'', push:{state:'checking', busy:false, lost:false}
   };
 
@@ -600,17 +606,6 @@ function attachmentsOf(m) {
   }
   // undo (optional) adds an Undo button and keeps the toast up longer.
   function toast(msg,ms,undo){
-    // The answer to a Tell Homebase box: shown under that box when it's still on screen (Undo goes with it).
-    var b=toast.box;
-    if(b && Date.now()-b.at<120000 && msg && String(msg).indexOf(b.text)===0){
-      toast.box=null; draw();
-      if(S.reply[b.key] && app.querySelector('[data-box="'+b.key+'"]')){
-        S.reply[b.key].undo=undo||null;
-        if(String(msg)!==b.text) S.reply[b.key].text=String(msg);
-        draw(); return;
-      }
-      delete S.reply[b.key];
-    }
     if(toast.later) toast.later(); // a newer action finalizes the previous one
     toast.later=null; S.toast=msg; S.undo=undo||null; draw(); clearTimeout(toast.t);
     toast.t=setTimeout(function(){ if(toast.later) toast.later(); toast.later=null; S.toast=''; S.undo=null; draw(); },ms||(undo?7000:2600));
@@ -885,46 +880,93 @@ function attachmentsOf(m) {
       img.src=url;
     });
   }
-  // top: true when it comes from the Tell Homebase box at the top of a page (same conversation as the chat on Today).
-  function askHomebase(text,top){
-    text=String(text||'').trim();
-    var bk=top?'top':'chat', imgs=S.dimgs[bk]||[];
-    if((!text && !imgs.length) || S.chatBusy) return;
+  // Every Tell Homebase box goes to the same brain (the `assistant` function, with all its tools). Each box keeps its own
+  // short conversation so you can follow up ("no, Thursday"); the Today chat and the box at the top of a page share one.
+  // It says which box you typed in (focus), so "this" means the request, event or day in front of you.
+  function boxFocus(key){
+    if(key==='chat') return null;
+    if(key==='top') return {kind:'page',note:pageContext()};
+    if(key==='sched') return {kind:'schedule'};
+    if(key==='ctx') return {kind:'day',day:(S.ctx&&S.ctx.day)||today()};
+    if(key==='ev') return {kind:'event',id:S.sheet&&S.sheet.ev&&S.sheet.ev.id};
+    return {kind:'request',id:key};
+  }
+  function ask(key){
+    var t=app.querySelector('textarea[data-direct="'+key+'"]');
+    var text=String(t?t.value:(S.direct[key]||'')).trim(), imgs=S.dimgs[key]||[];
+    if((!text && !imgs.length) || boxBusy(key)) return;
+    var shared=key==='chat'||key==='top', convo=shared?S.chat:(S.boxChat[key]=S.boxChat[key]||[]);
+    var focus=boxFocus(key), evId=key==='ev'&&focus.id;
+    if(key==='ev' && !evId) return;
     var msg={role:'user',content:text||(imgs.length===1?'(see the picture)':'(see the pictures)')};
     if(imgs.length) msg.images=imgs;
-    var where=top?pageContext():'';
-    S.chat.push(msg); S.chatBusy=true;
-    delete S.direct[bk]; delete S.dimgs[bk]; delete S.reply[bk];
-    saveChat(); draw(); scrollChat();
+    convo.push(msg); delete S.direct[key]; delete S.dimgs[key]; delete S.reply[key];
+    if(shared) saveChat();
+    setBusy(key,true); scrollChat();
     // only the last few turns' pictures go along; older ones are just mentioned
-    var send=S.chat.map(function(m,i){
+    var send=convo.slice(-12).map(function(m,i,a){
       var o={role:m.role,content:m.content};
-      if(m.images && i>=S.chat.length-4) o.images=m.images;
+      if(m.images && i>=a.length-4) o.images=m.images;
       else if(m.images||m.nimg) o.content+='\n(shared '+((m.images||[]).length||m.nimg)+' picture(s) earlier)';
-      if(where && i===S.chat.length-1) o.content+='\n\n['+where+' Do what they ask; keep the reply to a sentence or two.]';
       return o;
     });
-    sb.functions.invoke('assistant',{body:{messages:send}}).then(function(r){
-      var reply=r.data && r.data.reply;
-      if(!reply){
-        var msg=(r.data && r.data.error)||'Couldn\'t get an answer just now. Try again in a minute.';
-        if(r.error && r.error.context && r.error.context.json) return r.error.context.json().then(function(j){ finish(null,(j&&j.error)||msg); },function(){ finish(null,msg); });
-        return finish(null,msg);
-      }
-      finish(reply);
-      // it changed something: pull in the new events, drivers and to-dos
-      if(r.data.changed){ S.evFrom=null; loadAll(); }
+    sb.functions.invoke('assistant',{body:{messages:send,focus:focus}}).then(function(r){
+      if(r.data && r.data.reply) return finish(r.data);
+      var err=(r.data && r.data.error)||'Couldn\'t get an answer just now. Try again in a minute.';
+      if(r.error && r.error.context && r.error.context.json) return r.error.context.json().then(function(j){ finish(null,(j&&j.error)||err); },function(){ finish(null,err); });
+      finish(null,err);
     },function(){ finish(null,'Couldn\'t reach Homebase. Check your connection.'); });
-    function finish(reply,err){
-      S.chatBusy=false;
-      if(reply){ S.chat.push({role:'assistant',content:reply}); saveChat(); if(top) S.reply.top={tab:S.tab,text:reply}; }
-      else {
-        var back=S.chat.pop();
-        S.direct[bk]=text; S.dimgs[bk]=back.images||[];
-        toast(err);
+    function finish(d,err){
+      setBusy(key,false);
+      if(!d){
+        var back=convo.pop(); S.direct[key]=text; S.dimgs[key]=(back&&back.images)||[];
+        if(shared) saveChat(); draw(); toast(err); return;
       }
-      draw(); scrollChat();
+      convo.forEach(function(m){ delete m.undo; delete m.phone; }); // only the newest answer can be undone
+      convo.push({role:'assistant',content:d.reply,undo:d.undo||null,phone:d.phone||null});
+      if(shared) saveChat();
+      if(key!=='chat') S.reply[key]={text:d.reply,tab:key==='top'?S.tab:null,undo:d.undo||null,phone:d.phone||null};
+      var after=function(){
+        // The event sheet stays open with the event as it is now (closed if it was deleted).
+        if(key==='ev' && S.sheet && S.sheet.type==='event') return eventById(evId).then(function(e){
+          if(S.sheet && S.sheet.type==='event'){ if(e){ S.sheet.ev=e; } else S.sheet=null; }
+          show();
+        });
+        show();
+      };
+      var show=function(){
+        draw(); scrollChat();
+        // The box went away (a sorted request, the right-click menu, a deleted event): the answer becomes a toast with its Undo.
+        if(key!=='chat' && S.reply[key] && !app.querySelector('[data-box="'+key+'"]')){
+          var rr=S.reply[key]; delete S.reply[key];
+          toast(rr.text.replace(/\*\*/g,''),9000,rr.undo?function(){ undoOps(rr.undo); }:null);
+        }
+      };
+      if(d.changed){ S.evFrom=null; loadAll().then(after); } else after();
     }
+  }
+  // Busy state. The event sheet is updated in place so a half-typed form isn't redrawn away.
+  function setBusy(key,on){
+    if(key==='top'||key==='chat') S.busy.chat=on; else S.busy[key]=on;
+    if(key!=='ev') return draw();
+    var box=app.querySelector('[data-box="ev"]');
+    if(box) box.querySelectorAll('textarea,button,input').forEach(function(x){ x.disabled=on; });
+    var b=box&&box.querySelector('.hbox-send'); if(b) b.textContent=on?'Working…':'Send';
+  }
+  // Put back everything one answer changed.
+  function undoOps(ops){
+    var clear=function(list){ (list||[]).forEach(function(m){ if(m.undo===ops) m.undo=null; }); };
+    clear(S.chat); Object.keys(S.boxChat).forEach(function(k){ clear(S.boxChat[k]); });
+    Object.keys(S.reply).forEach(function(k){ if(S.reply[k] && S.reply[k].undo===ops) S.reply[k].undo=null; });
+    saveChat(); toast('Putting it back…');
+    sb.functions.invoke('assistant',{body:{undo:ops}}).then(function(r){
+      var bad=r.error||(r.data&&!r.data.ok);
+      S.evFrom=null;
+      loadAll().then(function(){
+        if(S.sheet && S.sheet.type==='event'){ var e=findEvent(S.sheet.ev.id); if(e){ S.sheet.ev=e; draw(); } }
+        toast(bad?((r.data&&r.data.error)||'Couldn\'t undo all of it. Check and fix it by hand.'):'Undone');
+      });
+    },function(){ toast('Couldn\'t reach Homebase to undo. Check your connection.'); });
   }
   // Where they are, so "this week" or "these" means what's on their screen.
   function pageContext(){
@@ -939,10 +981,7 @@ function attachmentsOf(m) {
   // ── The Tell Homebase box: one look and one behavior on every page ─────────
   // key: 'top' (top of a page), 'chat' (Today), 'sched' (Who's where), 'ev' (event sheet), 'ctx' (right-click), or a request's id.
   function boxBusy(key){
-    if(key==='top'||key==='chat') return !!S.chatBusy;
-    if(key==='ctx') return !!S.ctxBusy;
-    if(key==='ev') return !!S.evBusy;
-    return !!S.directBusy[key];
+    return !!(key==='top'||key==='chat'?S.busy.chat:S.busy[key]);
   }
   function boxHTML(key,hint,cls){
     var busy=boxBusy(key);
@@ -954,29 +993,20 @@ function attachmentsOf(m) {
     '</div>'+replyHTML(key);
   }
   // Homebase's answer stays under the box it came from (with Undo when it changed something) until you close it or send again.
+  // Homebase added it to its own calendar; this hands it to the phone's Calendar app too (needs the tap itself).
+  function phoneBtns(key,list){
+    return (list||[]).map(function(c,i){ return '<button class="link" type="button" data-act="box-phone" data-id="'+esc(key)+'" data-v="'+i+'">Add '+(list.length>1?'\u201c'+esc(c.title)+'\u201d ':'')+'to my phone</button>'; }).join('');
+  }
   function replyHTML(key){
     var r=S.reply[key];
     if(!r || key==='chat' || (r.tab && r.tab!==S.tab)) return '';
     return '<div class="hreply"><div class="md">'+mdLite(r.text)+'</div><div class="hreply-x">'+
+      phoneBtns(key,r.phone)+
       (r.undo?'<button class="link" type="button" data-act="box-undo" data-id="'+esc(key)+'">Undo</button>':'')+
       (key==='top'?'<button class="link" type="button" data-act="top-more">Keep talking on Today</button>':'')+
       '<button type="button" class="x" data-act="box-x" data-id="'+esc(key)+'" aria-label="Close">×</button></div></div>';
   }
-  // A box's answer: shown under the box if it's still on screen (the toast that follows gives it its Undo), else as a toast.
-  function replyTo(key,text){
-    if(!text) return;
-    S.reply[key]={text:text,tab:S.tab};
-    toast.box={key:key,text:text,at:Date.now()};
-  }
-  function sendBox(key){
-    var t=app.querySelector('textarea[data-direct="'+key+'"]'), text=t?t.value:(S.direct[key]||'');
-    if(key==='chat') askHomebase(text);
-    else if(key==='top') askHomebase(text,true);
-    else if(key==='ctx') directNew(text);
-    else if(key==='ev') directEvent(text);
-    else if(key==='sched') directSched(text);
-    else directItem(key,text);
-  }
+  function sendBox(key){ ask(key); }
   // The box grows with what you type (up to about a third of the screen).
   // When it's empty it's sized to its example text, so the example is never cut off.
   function growBox(t){
@@ -1052,11 +1082,12 @@ function attachmentsOf(m) {
     return '<section class="card chat">'+
       '<div class="chathead"><h2 class="lbl">Homebase</h2><button class="link" type="button" data-act="chat-clear">Start over</button></div>'+
       '<div class="msgs">'+S.chat.map(function(m){
-        if(m.role!=='user') return '<div class="msg bot">'+mdLite(m.content)+'</div>';
+        if(m.role!=='user') return '<div class="msg bot">'+mdLite(m.content)+
+          (m.undo||m.phone?'<div class="msgx">'+phoneBtns('chat',m.phone)+(m.undo?'<button class="link" type="button" data-act="box-undo" data-id="chat">Undo</button>':'')+'</div>':'')+'</div>';
         var pics=m.images?'<div class="chatimgs">'+m.images.map(function(u){ return '<span class="thumb"><img src="'+u+'" alt=""></span>'; }).join('')+'</div>'
           :m.nimg?'<div class="sub">'+m.nimg+' picture'+(m.nimg>1?'s':'')+'</div>':'';
         return '<div class="msg me">'+pics+(/^\(see the pictures?\)$/.test(m.content)&&m.images?'':esc(m.content))+'</div>';
-      }).join('')+(S.chatBusy?'<div class="msg wait">Thinking…</div>':'')+'</div>'+
+      }).join('')+(S.busy.chat?'<div class="msg wait">Thinking…</div>':'')+'</div>'+
       form+
     '</section>';
   }
@@ -1180,9 +1211,6 @@ function attachmentsOf(m) {
           (t[4]?'<span class="n">'+t[4]+'</span>':'')+'</button>';
       }).join('')+
       '<div class="grow"></div>'+
-      '<div class="legend">'+peopleSorted().map(function(p){
-        return '<div><span class="sq pc"'+cvar(colorOf(p))+'></span>'+esc(p.user_id===uid()?p.name+' (you)':p.name)+'</div>';
-      }).join('')+'<div><span class="sq pc"'+cvar(familyColor())+'></span>Whole family</div></div>'+
       '<button class="btn ink" data-act="new-item">Add something</button>'+
     '</aside>';
     var bottom='<nav class="tabs">'+tabs.filter(function(t){ return t[3]; }).map(function(t){
@@ -1550,6 +1578,12 @@ function attachmentsOf(m) {
     }).join('')+'</div></section>';
   }
 
+  // Who's which color (the person squares on the calendar).
+  function legendHTML(cls){
+    return '<div class="legend'+(cls?' '+cls:'')+'">'+peopleSorted().map(function(p){
+      return '<div><span class="sq pc"'+cvar(colorOf(p))+'></span>'+esc(p.user_id===uid()?p.name+' (you)':p.name)+'</div>';
+    }).join('')+'<div><span class="sq pc"'+cvar(familyColor())+'></span>Whole family</div></div>';
+  }
   function calendarHTML(){
     if(!S.calStart) S.calStart=today();
     if(!S.calMonth) S.calMonth=today().slice(0,7);
@@ -1569,6 +1603,7 @@ function attachmentsOf(m) {
         '<button class="btn ghost" data-act="cal-today">Today</button>'+
         '<button class="btn ghost navbtn" data-act="cal-move" data-v="1" aria-label="Next">'+icon('right')+'</button>'+
       '</div></header>';
+    h+=legendHTML();
     h+=S.calView==='month'?monthHTML(open):weekHTML(open,S.calStart,'');
     h+='<p class="sub" style="margin-top:14px"><button class="link" data-act="tab" data-v="schedule">Who\'s where: trips and office days</button></p>';
     return h;
@@ -2077,12 +2112,14 @@ function attachmentsOf(m) {
         'Write one in plain words. Delete it when you change your mind. Everyone with a login shares the same list.</div>'+
       '<form class="instradd" data-form="instr-add"><textarea name="text" maxlength="500" placeholder="e.g. \u201cDon\u2019t pull in RSM homework emails\u201d or \u201cPut Owen\u2019s games on the calendar with a 30-minute early arrival\u201d">'+esc(S.instrDraft||'')+'</textarea>'+
         '<button class="btn" type="submit">Add</button></form>';
+    var colors='<h2 class="lbl" style="margin-top:28px">Colors</h2><div class="card">'+legendHTML('list')+
+      '<div class="sub" style="margin-top:12px">Change someone\'s color by clicking their square on the <button class="link" data-act="tab" data-v="family">Family</button> page.</div></div>';
     h+=list.length?'<div class="list">'+list.map(function(r){
       return '<div class="item instr"><div class="body" style="cursor:default"><div class="title">'+esc(r.text)+'</div>'+
         '<div class="meta"><span>Added '+esc(dayLabel(String(r.created_at).slice(0,10)))+(r.created_by&&r.created_by!==uid()?' by '+esc(nameOf(r.created_by)):'')+'</span></div></div>'+
         '<button class="btn small ghost danger" type="button" data-act="instr-del" data-id="'+r.id+'">Delete</button></div>';
     }).join('')+'</div>':'<div class="empty">No instructions yet. Homebase uses its usual judgment.</div>';
-    return h;
+    return h+colors;
   }
   function connectionsHTML(){
     var cals=S.connections.filter(function(c){ return c.kind==='ics' || c.kind==='file'; });
@@ -2391,233 +2428,6 @@ function attachmentsOf(m) {
       .eq('id',id).single().then(function(r){ return r.error?null:r.data; });
   }
 
-  // Add several new to-dos / Homebase events at once (from any Tell Homebase box); one Undo takes them all back.
-  function addCreates(list,msg){
-    list=(list||[]).filter(Boolean);
-    var dev=list.filter(function(c){ return c.kind==='event' && c.device; })[0];
-    var made={events:[],items:[]};
-    return Promise.all(list.filter(function(c){ return c!==dev; }).map(function(c){
-      if(c.kind==='event'){
-        return sb.rpc('save_homebase_event',{p_household:S.household.id,p_id:null,p_title:c.title,p_date:c.date,p_start:c.time||c.start||null,p_end:c.end||null,
-          p_location:c.location||null,p_notes:c.notes||null,p_person:c.person_id||null,p_visibility:c.visibility||'family'}).then(function(r){
-          if(r.error) throw r.error; S.events.push(r.data); made.events.push(r.data.id); });
-      }
-      return sb.from('items').insert({household_id:S.household.id,title:c.title,notes:c.notes||null,due_date:c.date||null,due_time:c.time||null,start_date:c.start_date||null,
-        visibility:c.visibility||'personal',assigned_to:c.assigned_to||null,person_id:c.person_id||null,kind:'task'}).select().single().then(function(r){
-        if(r.error) throw r.error; S.items.unshift(r.data); made.items.push(r.data.id); });
-    })).then(function(){
-      if(dev){ S.sheet={type:'cal',cal:{title:dev.title,date:dev.date,start:dev.time||'',end:dev.end||'',location:dev.location||'',notes:dev.notes||'',
-        person_id:dev.person_id,visibility:dev.visibility,device:true,after:false}}; }
-      var n=made.events.length+made.items.length;
-      if(!n){ if(msg) toast(msg,9000); else draw(); return; }
-      toast(msg||('Added '+n),null,function(){
-        Promise.all(made.events.map(function(id){ return sb.rpc('delete_homebase_event',{p_id:id}); })
-          .concat(made.items.length?[sb.from('items').delete().in('id',made.items)]:[])).then(function(){
-          S.events=S.events.filter(function(x){ return made.events.indexOf(x.id)<0; });
-          S.items=S.items.filter(function(x){ return made.items.indexOf(x.id)<0; });
-          toast(n===1?'Removed':'Removed all '+n);
-        });
-      });
-    }).catch(function(err){ fail(err); draw(); });
-  }
-
-  function directItem(id,text){
-    text=String(text||'').trim(); var it=find(id), imgs=S.dimgs[id]||[];
-    if((!text && !imgs.length) || !it || S.directBusy[id]) return;
-    S.directBusy[id]=true; draw();
-    sb.functions.invoke('direct',{body:{item_id:id,instruction:text||'(see the screenshot)',images:imgs}}).then(function(r){
-      if(r.data && r.data.action) return done(r.data);
-      var msg=(r.data && r.data.error)||'Couldn\'t reach Homebase just now. Try again in a minute.';
-      if(r.error && r.error.context && r.error.context.json) return r.error.context.json().then(function(j){ done(null,(j&&j.error)||msg); },function(){ done(null,msg); });
-      done(null,msg);
-    },function(){ done(null,'Couldn\'t reach Homebase. Check your connection.'); });
-    function done(plan,err){
-      delete S.directBusy[id];
-      if(!plan){ toast(err); return; }
-      delete S.direct[id]; delete S.dimgs[id];
-      var ch=plan.changes||{}, fields={};
-      ['title','due_date','due_time','person_id','start_date'].forEach(function(k){ if(ch[k]!==undefined) fields[k]=ch[k]; });
-      if(ch.notes_add) fields.notes=(it.notes?it.notes+'\n':'')+ch.notes_add;
-      var a=plan.action;
-      if(a==='mine') fields.inbox=false;
-      else if(a==='family'){ fields.inbox=false; fields.visibility='family'; }
-      else if(a==='assign' && plan.assign_to){ fields.inbox=false; fields.visibility='family'; fields.assigned_to=plan.assign_to; }
-      else if(a==='done'){ fields.inbox=false; fields.done=true; }
-      else if(a==='dismiss'){ fields.inbox=false; fields.dismissed=true; }
-      var msg=plan.reply||'Done';
-      replyTo(id,msg);
-      if(Object.keys(fields).length) patchItem(id,fields,msg,true); else toast(msg,9000);
-      var cals=Array.isArray(plan.calendar)?plan.calendar:(plan.calendar?[plan.calendar]:[]);
-      var quiet=Object.keys(fields).length?null:msg, edits=cals.filter(function(c){ return c.event_id; }), adds=cals.filter(function(c){ return !c.event_id; });
-      edits.forEach(function(pc,k){
-        var say=adds.length||k<edits.length-1?null:(quiet||'Calendar event updated');
-        eventById(pc.event_id).then(function(ev){
-          if(!ev) return toast('Couldn\'t find that calendar event any more.');
-          if(pc.remove){
-            if(isHbEvent(ev)) deleteHomebaseEvent(ev.id,say||'Removed from the calendar');
-            else saveEventNote(ev,{hidden:true},say||'Hidden from Homebase',true);
-            return;
-          }
-          if(pc.series && pc.start && !ev.all_day) moveSeries(ev,pc.start,pc.end,pc.location,say||'Moved every week from then on',true);
-          else changeEvent(ev,{date:pc.date,start:pc.start||null,end:pc.end||null,location:pc.location||''},say,!!say);
-        });
-      });
-      if(adds.length){
-        var base=calFromItem(Object.assign({},it,fields));
-        addCreates(adds.map(function(c){
-          return {kind:'event',title:c.title||base.title,date:c.date,time:c.start||'',end:c.end||'',location:c.location||'',
-            notes:adds.length===1?base.notes:'',person_id:base.person_id,visibility:c.visibility||'family',device:!!c.device};
-        }),quiet||(adds.length>1?'Added '+adds.length+' events to the calendar':null));
-      }
-    }
-  }
-
-  // Who's where: tell Homebase about trips and office days. It proposes adds/changes/removals of
-  // your own entries; they're applied with your login and one Undo puts them all back.
-  function directSched(text){
-    text=String(text||'').trim(); var imgs=S.dimgs.sched||[];
-    if((!text && !imgs.length) || S.directBusy.sched) return;
-    S.directBusy.sched=true; draw();
-    sb.functions.invoke('direct',{body:{schedule:true,instruction:text||'(see the screenshot)',images:imgs}}).then(function(r){
-      if(r.data && r.data.add) return done(r.data);
-      var msg=(r.data && r.data.error)||'Couldn\'t reach Homebase just now. Try again in a minute.';
-      if(r.error && r.error.context && r.error.context.json) return r.error.context.json().then(function(j){ done(null,(j&&j.error)||msg); },function(){ done(null,msg); });
-      done(null,msg);
-    },function(){ done(null,'Couldn\'t reach Homebase. Check your connection.'); });
-    function resort(){ S.schedule.sort(function(a,b){ return a.start_date.localeCompare(b.start_date); }); }
-    function done(plan,err){
-      delete S.directBusy.sched;
-      if(!plan){ toast(err); return; }
-      var msg=plan.reply||'Done';
-      replyTo('sched',msg);
-      if(!plan.add.length && !plan.update.length && !plan.remove.length){ delete S.direct.sched; delete S.dimgs.sched; toast(msg,9000); return; }
-      delete S.direct.sched; delete S.dimgs.sched; draw();
-      var old=S.schedule.filter(function(x){ return plan.remove.indexOf(x.id)>=0 || plan.update.some(function(u){ return u.id===x.id; }); })
-        .map(function(x){ return Object.assign({},x); });
-      var added=[], jobs=[];
-      if(plan.add.length) jobs.push(sb.from('schedule').insert(plan.add.map(function(a){ return Object.assign({household_id:S.household.id},a); })).select().then(function(r){
-        if(r.error) throw r.error; added=r.data||[]; S.schedule=S.schedule.concat(added); }));
-      plan.update.forEach(function(u){
-        var id=u.id, row={kind:u.kind,start_date:u.start_date,end_date:u.end_date,place:u.place,note:u.note,person_ids:u.person_ids};
-        jobs.push(sb.from('schedule').update(row).eq('id',id).select().single().then(function(r){
-          if(r.error) throw r.error; S.schedule=S.schedule.map(function(x){ return x.id===id?r.data:x; }); }));
-      });
-      if(plan.remove.length) jobs.push(sb.from('schedule').delete().in('id',plan.remove).then(function(r){
-        if(r.error) throw r.error; S.schedule=S.schedule.filter(function(x){ return plan.remove.indexOf(x.id)<0; }); }));
-      Promise.all(jobs).then(function(){
-        resort();
-        toast(msg,9000,function(){
-          var undo=[];
-          if(added.length) undo.push(sb.from('schedule').delete().in('id',added.map(function(x){ return x.id; })));
-          old.forEach(function(o){
-            var row={kind:o.kind,start_date:o.start_date,end_date:o.end_date,place:o.place,note:o.note,person_ids:o.person_ids||[]};
-            undo.push(plan.remove.indexOf(o.id)>=0
-              ? sb.from('schedule').insert(Object.assign({id:o.id,household_id:o.household_id},row))
-              : sb.from('schedule').update(row).eq('id',o.id));
-          });
-          Promise.all(undo).then(function(rs){
-            var bad=rs.filter(function(x){ return x.error; })[0]; if(bad) return fail(bad.error);
-            var gone=added.map(function(x){ return x.id; }).concat(old.map(function(o){ return o.id; }));
-            S.schedule=S.schedule.filter(function(x){ return gone.indexOf(x.id)<0; }).concat(old); resort(); toast('Undone');
-          });
-        });
-      }).catch(function(e){ fail(e); loadAll(); });
-    }
-  }
-
-  // Right-click on empty space: tell Homebase what to add (a to-do or a Homebase calendar event).
-  function directNew(text){
-    text=String(text||'').trim(); var imgs=S.dimgs.ctx||[];
-    if((!text && !imgs.length) || S.ctxBusy || !S.ctx) return;
-    var day=S.ctx.day||today();
-    S.ctxBusy=true; draw();
-    sb.functions.invoke('direct',{body:{day:day,instruction:text||'(see the screenshot)',images:imgs}}).then(function(r){
-      if(r.data && (r.data.creates||r.data.create)) return done(r.data);
-      var msg=(r.data && r.data.error)||'Couldn\'t reach Homebase just now. Try again in a minute.';
-      if(r.error && r.error.context && r.error.context.json) return r.error.context.json().then(function(j){ done(null,(j&&j.error)||msg); },function(){ done(null,msg); });
-      done(null,msg);
-    },function(){ done(null,'Couldn\'t reach Homebase. Check your connection.'); });
-    function done(plan,err){
-      S.ctxBusy=false;
-      if(!plan){ toast(err); return; }
-      delete S.direct.ctx; delete S.dimgs.ctx; S.ctx=null;
-      addCreates(plan.creates||[plan.create],plan.reply||'Added');
-    }
-  }
-
-  // The event details sheet: tell Homebase what to change. Its answer fills in the form and saves it,
-  // so it goes through the same save (and weekly-driver) logic as pressing Save.
-  function directEvent(text){
-    text=String(text||'').trim(); var sh=S.sheet, imgs=S.dimgs.ev||[];
-    if((!text && !imgs.length) || !sh || sh.type!=='event' || S.evBusy) return;
-    var e=sh.ev, n=noteOf(e)||{}, dr=driversOf(e), f=app.querySelector('form[data-form="event"]');
-    var box=app.querySelector('[data-box="ev"]'), setBusy=function(on){ S.evBusy=on; if(box) box.querySelectorAll('textarea,button,input').forEach(function(x){ x.disabled=on; });
-      var b=box&&box.querySelector('.hbox-send'); if(b) b.textContent=on?'Working\u2026':'Send'; };
-    setBusy(true);
-    var info={homebase:isHbEvent(e),date:e.start_date,title:eventTitle(e),location:e.location||'',for:personName(e.person_id),
-      when:e.all_day?dayLabel(e.start_date)+' (all day, '+e.start_date+')':dayLabel(e.start_date)+' '+eventTime(e)+' ('+e.start_date+')',
-      drop_off:personName(dr.drop_off),pick_up:personName(dr.pick_up),series:!!seriesOf(e),note:n.note||'',color:n.color||'',
-      colors:EV_COLORS.map(function(c){ return c[1]+' '+c[0]; }).join(', ')};
-    sb.functions.invoke('direct',{body:{event:info,instruction:text||'(see the screenshot)',images:imgs}}).then(function(r){
-      if(r.data && r.data.event) return done(r.data);
-      var msg=(r.data && r.data.error)||'Couldn\'t reach Homebase just now. Try again in a minute.';
-      if(r.error && r.error.context && r.error.context.json) return r.error.context.json().then(function(j){ done(null,(j&&j.error)||msg); },function(){ done(null,msg); });
-      done(null,msg);
-    },function(){ done(null,'Couldn\'t reach Homebase. Check your connection.'); });
-    function done(plan,err){
-      setBusy(false);
-      if(!plan){ toast(err); return; }
-      if(S.sheet!==sh) return; // they closed it meanwhile
-      delete S.direct.ev; delete S.dimgs.ev;
-      var c=plan.event, msg=plan.reply||'Done', changed=false;
-      replyTo('ev',msg);
-      var extra=(plan.creates||[]).map(function(x){ return x.kind==='todo' && !x.person_id?Object.assign({},x,{person_id:e.person_id||null}):x; });
-      var edits=Object.keys(c).some(function(k){ return c[k]!==undefined && !(k==='hide'&&!c.hide) && !(k==='series'&&!c.series); });
-      if(extra.length){ addCreates(extra,edits?null:msg); if(!edits){ S.sheet=null; return; } }
-      if(c.hide){
-        if(isHbEvent(e)){ S.sheet=null; deleteHomebaseEvent(e.id,msg); } else saveEventNote(e,{hidden:true},msg,true);
-        return;
-      }
-      // Homebase's own events can move: save that first, then the rest through the form.
-      var moved=['date','start','end','location'].concat(isHbEvent(e)?['person_id']:[]).some(function(k){ return c[k]!==undefined; });
-      var formStep=function(){
-        if(!f || !document.body.contains(f)){ toast(msg); return; }
-        if(c.title){ f.title.value=c.title; changed=true; }
-        if(c.note_add){ f.note.value=(f.note.value.trim()?f.note.value.trim()+'\n':'')+c.note_add; changed=true; }
-        if(c.drop_off!==undefined){ f.drop_off.value=c.drop_off||''; changed=true; }
-        if(c.pick_up!==undefined){ f.pick_up.value=c.pick_up||''; changed=true; }
-        if(c.weekly && f.always){ f.always.checked=c.weekly==='yes'; changed=true; }
-        if(c.arrive && f.arrive){ f.arrive.value=c.arrive; changed=true; }
-        if(c.uniform && f.uniform){ f.uniform.value=c.uniform; changed=true; }
-        if(c.color!==undefined){ f.color.value=c.color||''; changed=true; }
-        if(changed || moved){ S.evMsg=msg; f.requestSubmit(); }
-        else toast(msg,9000);
-      };
-      if(!moved) return formStep();
-      if(c.series && c.start && !e.all_day){
-        moveSeries(e,c.start,c.end,c.location,msg,true).then(function(n){ if(n!=null){ S.sheet=null; draw(); } });
-        return;
-      }
-      if(!isHbEvent(e)){
-        changeEvent(e,{date:c.date,start:c.start,end:c.end,location:c.location}).then(function(ev){ if(ev) formStep(); });
-        return;
-      }
-      var st=c.start===undefined?(e.all_day?null:pad(new Date(e.starts_at).getHours())+':'+pad(new Date(e.starts_at).getMinutes())):c.start;
-      var en=c.end!==undefined?c.end:(e.all_day||!e.ends_at||c.start!==undefined?null:pad(new Date(e.ends_at).getHours())+':'+pad(new Date(e.ends_at).getMinutes()));
-      // keep its description and who-can-see (not loaded with the board)
-      sb.from('events').select('description,visibility').eq('id',e.id).single().then(function(cur){
-        if(cur.error) return fail(cur.error);
-        return sb.rpc('save_homebase_event',{p_household:S.household.id,p_id:e.id,p_title:e.title,p_date:c.date||e.start_date,p_start:st,p_end:en,
-          p_location:c.location!==undefined?c.location:e.location,p_notes:cur.data.description,
-          p_person:c.person_id!==undefined?c.person_id:e.person_id,p_visibility:cur.data.visibility}).then(function(r){
-          if(r.error) return fail(r.error);
-          for(var k in r.data) e[k]=r.data[k];
-          formStep();
-        });
-      });
-    }
-  }
-
   // Colors you can give a single event (muted, to sit with the person colors).
   var EV_COLORS=[['#A33B3B','Red'],['#C27C0E','Orange'],['#7A6318','Mustard'],['#2C6B45','Green'],['#2F6E6E','Teal'],
     ['#3F5F8F','Blue'],['#6E4A7E','Purple'],['#B04A7A','Pink'],['#8C6D46','Brown'],['#3D3D3D','Charcoal']];
@@ -2629,7 +2439,7 @@ function attachmentsOf(m) {
   }
   // The board doesn't load descriptions, so fetch this one when the event opens. Fills in the link without a redraw, so typing isn't lost.
   function openEventSheet(e){
-    delete S.reply.ev; delete S.direct.ev; delete S.dimgs.ev;
+    delete S.reply.ev; delete S.direct.ev; delete S.dimgs.ev; delete S.boxChat.ev;
     S.sheet={type:'event',ev:e}; draw();
     if(e.location || e.description!==undefined) return;
     sb.from('events').select('description').eq('id',e.id).single().then(function(r){
@@ -2740,6 +2550,7 @@ function attachmentsOf(m) {
       if(!S.me || S.sheet || e.target.closest('input,textarea,select,a,.sheet') || (window.getSelection && String(window.getSelection()))){ if(S.ctx){ S.ctx=null; draw(); } return; }
       e.preventDefault();
       var dayEl=e.target.closest('[data-day]')||e.target.closest('[data-act="cal-day"]');
+      delete S.boxChat.ctx; delete S.reply.ctx;
       S.ctx={kind:'blank',day:dayEl?(dayEl.getAttribute('data-day')||dayEl.getAttribute('data-v')):null,
         x:Math.max(8,Math.min(e.clientX,window.innerWidth-350)),y:Math.max(8,Math.min(e.clientY,window.innerHeight-210))};
       draw(); var ct=app.querySelector('textarea[data-direct="ctx"]'); if(ct) ct.focus(); return;
@@ -2805,7 +2616,7 @@ function attachmentsOf(m) {
       sendBox(t.getAttribute('data-direct'));
     }
   });
-  window.addEventListener('scroll',function(){ if(S.ctx && !S.ctxBusy && !(S.ctx.kind==='blank' && (S.direct.ctx || (S.dimgs.ctx||[]).length))){ S.ctx=null; draw(); } },{passive:true});
+  window.addEventListener('scroll',function(){ if(S.ctx && !S.busy.ctx && !(S.ctx.kind==='blank' && (S.direct.ctx || (S.dimgs.ctx||[]).length || S.reply.ctx))){ S.ctx=null; draw(); } },{passive:true});
   document.addEventListener('click',function(e){
     if(S.ctx && !e.target.closest('.ctx')){ S.ctx=null; draw(); if(!e.target.closest('[data-act]')) return; }
     var el=e.target.closest('[data-act]');
@@ -2847,8 +2658,9 @@ function attachmentsOf(m) {
         cf.color.value=v||''; cf.querySelectorAll('.evsw').forEach(function(b){ b.classList.toggle('on',b===el); }); break;
       case 'ev-unmove': var evu=findEvent(id); if(evu) unmoveEvent(evu); break;
       case 'box-send': sendBox(id); break;
-      case 'box-x': delete S.reply[id]; draw(); break;
-      case 'box-undo': var bu=S.reply[id]&&S.reply[id].undo; if(S.reply[id]) S.reply[id].undo=null; if(S.undo===bu){ clearTimeout(toast.t); S.toast=''; S.undo=null; } if(bu) bu(); else draw(); break;
+      case 'box-x': delete S.reply[id]; delete S.boxChat[id]; draw(); break;
+      case 'box-undo': var bu=id==='chat'?(S.chat[S.chat.length-1]||{}).undo:S.reply[id]&&S.reply[id].undo; if(bu) undoOps(bu); break;
+      case 'box-phone': var bp=id==='chat'?(S.chat[S.chat.length-1]||{}).phone:S.reply[id]&&S.reply[id].phone; if(bp&&bp[+v]) openInCalendar(bp[+v]); break;
       case 'ctx-new':
         var cday=S.ctx&&S.ctx.day; S.ctx=null;
         S.sheet={type:'item',item:{visibility:'personal',due_date:cday||null}}; draw(); focusTitle(); break;
@@ -2885,8 +2697,8 @@ function attachmentsOf(m) {
           if(dd.kind==='file') sb.storage.from('documents').remove([dd.file_path]);
           S.docs=S.docs.filter(function(x){ return x.id!==id; }); toast('Deleted');
         }); break;
-      case 'chat-ask': askHomebase(v); break;
-      case 'chat-clear': S.chat=[]; delete S.direct.chat; delete S.dimgs.chat; saveChat(); draw(); break;
+      case 'chat-ask': S.direct.chat=v; ask('chat'); break;
+      case 'chat-clear': S.chat=[]; delete S.direct.chat; delete S.dimgs.chat; delete S.reply.top; saveChat(); draw(); break;
       case 'instr-del':
         var gone=(S.instr||[]).filter(function(r){ return r.id===id; })[0]; if(!gone) break;
         sb.from('instructions').delete().eq('id',id).then(function(r){
