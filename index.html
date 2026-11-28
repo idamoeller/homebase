@@ -265,7 +265,7 @@
   .anytime .fold-hint{font-size:13px;color:var(--muted)}
   .anytime .fold:hover .fold-hint{color:var(--ink)}
   .anytime .fold-body{margin-top:12px}
-  @media (min-width:900px){.today,.today.newsonly .todaycol{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}.today.newsonly{grid-template-columns:minmax(0,1fr)}}
+  @media (min-width:900px){.today{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}}
   .week{background:var(--surface);border:1px solid var(--line);border-radius:var(--r)}
   .week h2.lbl{padding:16px 18px 0}
   .wdays{display:flex;flex-direction:column}
@@ -527,7 +527,7 @@ function attachmentsOf(m) {
 <script>
 (function(){
   // Bumped with every release, so an open or cached page can tell it's out of date.
-  var APP_VERSION='20261128-12';
+  var APP_VERSION='20261128-13';
   var SUPABASE_URL = 'https://dufbnditthfnnchnvauu.supabase.co';
   var SUPABASE_KEY = 'sb_publishable_77y6hL-fIGu-iEa2DVs-ow_W-OtGtIF';
   // Read the email link's hash before the Supabase client consumes and clears it.
@@ -1732,10 +1732,8 @@ function attachmentsOf(m) {
       thisWeek.slice(0,10).map(itemHTML).join('')+
       (thisWeek.length>10?'<div style="padding-top:8px"><button class="link" data-act="tab" data-v="tasks">See all '+thisWeek.length+'</button></div>':'')+
       '</section>';
-    // Two fixed columns: your things on the left, school and activity news always on the right.
-    // With nothing of yours to show, the two news cards sit side by side instead.
-    var news='<div class="todaycol">'+newsHTML('school')+newsHTML('activity')+'</div>';
-    var grid=left?'<div class="today"><div class="todaycol">'+left+'</div>'+news+'</div>':'<div class="today newsonly">'+news+'</div>';
+    // Your cards (only when there's something in them) flow two across; then school news on the left, extracurricular on the right.
+    var grid=(left?'<div class="today">'+left+'</div>':'')+'<div class="today">'+newsHTML('school')+newsHTML('activity')+'</div>';
     return h+grid+weekHTML(open,t,'This week')+
       '<p class="sub" style="margin-top:12px"><button class="link" data-act="tab" data-v="calendar">See more weeks and the month</button></p>';
   }
