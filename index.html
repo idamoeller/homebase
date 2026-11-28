@@ -492,7 +492,7 @@ function attachmentsOf(m) {
 <script>
 (function(){
   // Bumped with every release, so an open or cached page can tell it's out of date.
-  var APP_VERSION='20261128-1';
+  var APP_VERSION='20261128-2';
   var SUPABASE_URL = 'https://dufbnditthfnnchnvauu.supabase.co';
   var SUPABASE_KEY = 'sb_publishable_77y6hL-fIGu-iEa2DVs-ow_W-OtGtIF';
   // Read the email link's hash before the Supabase client consumes and clears it.
@@ -2178,6 +2178,81 @@ function attachmentsOf(m) {
   }
 
   // ── Tell Homebase (Haiku) what to do with one request ─────────────────────
+  // Change an event's day, time or place. Homebase events are saved as they are; synced events get a
+  // Homebase "move" (the original calendar isn't touched, and each sync keeps the move). c: {date, start (null = all day), end, location}.
+  function hm(t){ var d=new Date(t); return pad(d.getHours())+':'+pad(d.getMinutes()); }
+  function evWhen(e){ return {date:e.start_date,start:e.all_day||!e.starts_at?null:hm(e.starts_at),end:e.all_day||!e.ends_at?null:hm(e.ends_at),location:e.location||''}; }
+  function changeEvent(e,c,msg,undoable){
+    var was=evWhen(e), wasMoved=!!(noteOf(e)&&noteOf(e).moved);
+    var to={date:c.date||was.date,start:c.start!==undefined?c.start:was.start,end:c.end!==undefined?c.end:(c.start!==undefined?null:was.end),
+      location:c.location!==undefined?c.location:was.location};
+    var apply=function(r){
+      if(r.error){ fail(r.error); return null; }
+      for(var k in r.data) e[k]=r.data[k];
+      if(!findEvent(e.id)) S.events.push(e);
+      return e;
+    };
+    var done=function(ev){
+      if(!ev) return null;
+      if(msg) toast(msg,null,undoable?function(){
+        var back=isHbEvent(e)?changeEvent(e,was,'Put back'):wasMoved?changeEvent(e,was,'Put back'):unmoveEvent(e,'Put back');
+        return back;
+      }:null);
+      return ev;
+    };
+    if(!isHbEvent(e)){
+      return sb.rpc('move_event',{p_event:e.id,p_date:to.date,p_start:to.start||null,p_end:to.end||null,p_location:to.location||''}).then(function(r){
+        var ev=apply(r); if(!ev) return null;
+        // the move (with the original) lives on the event's Homebase notes
+        return sb.from('event_notes').select('*').eq('connection_id',e.connection_id).eq('uid',e.uid).maybeSingle().then(function(n){
+          if(n.data) S.enotes[e.connection_id+'|'+e.uid]=n.data;
+          return done(ev);
+        });
+      });
+    }
+    return sb.from('events').select('description,visibility').eq('id',e.id).single().then(function(cur){
+      if(cur.error){ fail(cur.error); return null; }
+      return sb.rpc('save_homebase_event',{p_household:S.household.id,p_id:e.id,p_title:e.title,p_date:to.date,p_start:to.start||null,p_end:to.end||null,
+        p_location:to.location||null,p_notes:cur.data.description,p_person:e.person_id||null,p_visibility:cur.data.visibility}).then(function(r){ return done(apply(r)); });
+    });
+  }
+  // Every week of a series from this one on gets the new time (and place). Undo moves them all back.
+  function moveSeries(e,start,end,location,msg,undoable){
+    var was=evWhen(e);
+    return sb.rpc('move_series',{p_event:e.id,p_start:start,p_end:end||null,p_location:location||null}).then(function(r){
+      if(r.error){ fail(r.error); return null; }
+      reloadEvents();
+      toast((msg||'Moved')+' ('+r.data+' '+(r.data===1?'date':'dates')+')',null,undoable?function(){
+        sb.rpc('move_series',{p_event:e.id,p_start:was.start,p_end:was.end,p_location:null}).then(function(b){
+          if(b.error) return fail(b.error); reloadEvents(); toast('Put back');
+        });
+      }:null);
+      return r.data;
+    });
+  }
+  function reloadEvents(){
+    var r=[S.evFrom||addDays(today(),-1),S.evTo||addDays(today(),21)]; S.evFrom=null; S.evTo=null; ensureRange(r);
+    sb.from('event_notes').select('*').eq('household_id',S.household.id).then(function(n){
+      if(n.error) return; S.enotes={}; (n.data||[]).forEach(function(x){ S.enotes[x.connection_id+'|'+x.uid]=x; }); draw();
+    });
+  }
+  function unmoveEvent(e,msg){
+    return sb.rpc('unmove_event',{p_event:e.id}).then(function(r){
+      if(r.error) return fail(r.error);
+      for(var k in r.data) e[k]=r.data[k];
+      var n=S.enotes[e.connection_id+'|'+e.uid]; if(n){ n.moved=null; n.orig=null; }
+      if(S.sheet && S.sheet.type==='event' && S.sheet.ev===e) S.sheet=null;
+      toast(msg||'Back to the original time and place');
+    });
+  }
+  // The event a request points at (it may be outside the loaded weeks).
+  function eventById(id){
+    var e=findEvent(id);
+    if(e) return Promise.resolve(e);
+    return sb.from('events').select('id,connection_id,uid,person_id,title,location,all_day,starts_at,ends_at,start_date,end_date,arrive_at,uniform,drive_min')
+      .eq('id',id).single().then(function(r){ return r.error?null:r.data; });
+  }
+
   function directItem(id,text){
     text=String(text||'').trim(); var it=find(id);
     if(!text || !it || S.directBusy[id]) return;
@@ -2203,7 +2278,20 @@ function attachmentsOf(m) {
       else if(a==='dismiss'){ fields.inbox=false; fields.dismissed=true; }
       var msg=plan.reply||'Done';
       if(Object.keys(fields).length) patchItem(id,fields,msg,true); else toast(msg,9000);
-      if(plan.calendar){
+      if(plan.calendar && plan.calendar.event_id){
+        var pc=plan.calendar, quiet=Object.keys(fields).length?null:msg;
+        eventById(pc.event_id).then(function(ev){
+          if(!ev) return toast('Couldn\'t find that calendar event any more.');
+          if(pc.remove){
+            if(isHbEvent(ev)) deleteHomebaseEvent(ev.id,quiet||'Removed from the calendar');
+            else saveEventNote(ev,{hidden:true},quiet||'Hidden from Homebase',true);
+            return;
+          }
+          if(pc.series && pc.start && !ev.all_day) moveSeries(ev,pc.start,pc.end,pc.location,quiet||'Moved every week from then on',true);
+          else changeEvent(ev,{date:pc.date,start:pc.start||null,end:pc.end||null,location:pc.location||''},quiet||'Calendar event updated',true);
+        });
+      }
+      else if(plan.calendar){
         var c=calFromItem(Object.assign({},it,fields));
         c.title=plan.calendar.title||c.title; c.date=plan.calendar.date; c.start=plan.calendar.start||''; c.end=plan.calendar.end||'';
         c.location=plan.calendar.location||''; c.visibility=plan.calendar.visibility||'family'; c.after=false;
@@ -2337,7 +2425,7 @@ function attachmentsOf(m) {
         return;
       }
       // Homebase's own events can move: save that first, then the rest through the form.
-      var moved=isHbEvent(e) && ['date','start','end','location','person_id'].some(function(k){ return c[k]!==undefined; });
+      var moved=['date','start','end','location'].concat(isHbEvent(e)?['person_id']:[]).some(function(k){ return c[k]!==undefined; });
       var formStep=function(){
         if(!f || !document.body.contains(f)){ toast(msg); return; }
         if(c.title){ f.title.value=c.title; changed=true; }
@@ -2352,6 +2440,14 @@ function attachmentsOf(m) {
         else toast(msg,9000);
       };
       if(!moved) return formStep();
+      if(c.series && c.start && !e.all_day){
+        moveSeries(e,c.start,c.end,c.location,msg,true).then(function(n){ if(n!=null){ S.sheet=null; draw(); } });
+        return;
+      }
+      if(!isHbEvent(e)){
+        changeEvent(e,{date:c.date,start:c.start,end:c.end,location:c.location}).then(function(ev){ if(ev) formStep(); });
+        return;
+      }
       var st=c.start===undefined?(e.all_day?null:pad(new Date(e.starts_at).getHours())+':'+pad(new Date(e.starts_at).getMinutes())):c.start;
       var en=c.end!==undefined?c.end:(e.all_day||!e.ends_at||c.start!==undefined?null:pad(new Date(e.ends_at).getHours())+':'+pad(new Date(e.ends_at).getMinutes()));
       // keep its description and who-can-see (not loaded with the board)
@@ -2399,7 +2495,7 @@ function attachmentsOf(m) {
     return '<form class="stack" data-form="event">'+
       '<h1 style="font-size:24px">Event details</h1>'+
       '<div class="evmeta">'+esc(whenTxt)+'<span data-evaddr="1">'+(e.location?'<br>'+addrHTML(e.location):evFoundAddr(e,n))+'</span>'+
-        '<br>From '+esc(conn?conn.name:isHbEvent(e)?'Homebase':'a calendar')+(forP?' · for '+esc(forP.name):'')+'</div>'+
+        '<br>From '+esc(conn?conn.name:isHbEvent(e)?'Homebase':'a calendar')+(forP?' · for '+esc(forP.name):'')+movedHTML(e,n)+'</div>'+
       '<div class="direct evdirect"><textarea name="evdirect" data-direct="ev" aria-label="Tell Homebase what to change"'+
         ' placeholder="Tell Homebase, e.g. \u201cChris drives, Grandma picks up every week\u201d or \u201cremind me to pack shin guards\u201d">'+esc(S.direct.ev||'')+'</textarea>'+
         '<button class="btn small ghost" type="button" data-act="ev-direct">Do it</button></div>'+
@@ -2420,8 +2516,19 @@ function attachmentsOf(m) {
       '<div class="actions"><button class="btn" type="submit">Save</button>'+
         '<button class="btn ghost" type="button" data-act="close-sheet">Cancel</button>'+
         '<button class="btn danger" type="button" data-act="ev-hide" data-id="'+e.id+'" style="margin-left:auto">'+(isHbEvent(e)?'Delete':'Hide from Homebase')+'</button></div>'+
-      (isHbEvent(e)?'':'<div class="sub" style="font-size:13px">Changes here stay in Homebase; the original calendar isn\'t changed.</div>')+
+      (isHbEvent(e)?'':'<div class="sub" style="font-size:13px">Changes here stay in Homebase; the original calendar isn\'t changed. To move it, tell Homebase above (\u201cnow 6:30 to 8 at Starland\u201d).</div>')+
     '</form>';
+  }
+  // A synced event moved inside Homebase: say what the original calendar has, with a way back.
+  function movedHTML(e,n){
+    if(!n || !n.moved || isHbEvent(e)) return '';
+    var o=n.orig||{}, txt='';
+    if(o.start_date){
+      txt=dayLabel(o.start_date)+(o.all_day||o.starts_at==null?' · all day':' · '+clock(new Date(o.starts_at*1000).toISOString()));
+      if(o.location && o.location!==(e.location||'')) txt+=' · '+o.location;
+    }
+    return '<br><b>Moved in Homebase</b>'+(txt?' · the original calendar says '+esc(txt):'')+
+      ' <button class="link" type="button" data-act="ev-unmove" data-id="'+e.id+'">Put back</button>';
   }
   // Save (or clear) your details for a synced event. Hiding is undoable.
   function saveEventNote(e,fields,msg,undoable){
@@ -2587,6 +2694,7 @@ function attachmentsOf(m) {
       case 'ev-color':
         var cf=app.querySelector('form[data-form="event"]'); if(!cf) break;
         cf.color.value=v||''; cf.querySelectorAll('.evsw').forEach(function(b){ b.classList.toggle('on',b===el); }); break;
+      case 'ev-unmove': var evu=findEvent(id); if(evu) unmoveEvent(evu); break;
       case 'ev-direct': var evt=app.querySelector('textarea[data-direct="ev"]'); directEvent(evt&&evt.value); break;
       case 'ctx-new':
         var cday=S.ctx&&S.ctx.day; S.ctx=null;

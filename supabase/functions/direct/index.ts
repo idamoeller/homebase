@@ -37,10 +37,13 @@ const IN_APP =
 const CAL = {
   type: "object",
   additionalProperties: false,
-  required: ["add", "title", "date", "start", "end", "location", "visibility", "device"],
-  description: "Only when they ask to put it on the calendar.",
+  required: ["add", "event", "remove", "series", "title", "date", "start", "end", "location", "visibility", "device"],
+  description: "Only when they ask to put it on the calendar, or to change or remove a calendar event.",
   properties: {
-    add: { type: "boolean" },
+    add: { type: "boolean", description: "true to put it on the calendar or change the event named in event" },
+    event: { type: "string", description: "If this is about an event ALREADY on the calendar (listed with an [e#] tag), that tag, e.g. \"e2\": then that event is changed instead of a new one being added. Empty to add a new event." },
+    remove: { type: "boolean", description: "true only to take the event in event off the calendar (it's cancelled). Else false." },
+    series: { type: "boolean", description: "With event: true if the new time/place is for every week from now on (\"from now on\", \"the series\", \"every week\", a new regular schedule), false for just that one date." },
     title: { type: "string", description: "Event title. Empty if add is false." },
     date: { type: "string", description: "YYYY-MM-DD" },
     start: { type: "string", description: "HH:MM 24-hour, empty for all day" },
@@ -75,7 +78,7 @@ const NEW_SCHEMA = {
 const EVENT_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["reply", "title", "note_add", "drop_off", "pick_up", "weekly", "arrive", "uniform", "color", "hide", "date", "start", "end", "location", "person", "todo"],
+  required: ["reply", "title", "note_add", "drop_off", "pick_up", "weekly", "arrive", "uniform", "color", "hide", "date", "start", "end", "location", "series", "person", "todo"],
   properties: {
     reply: { type: "string", description: "One short sentence: what you changed, or the answer to their question." },
     title: { type: "string", description: "New title only if they asked, else empty." },
@@ -87,10 +90,11 @@ const EVENT_SCHEMA = {
     uniform: { type: "string", description: "Uniform/what to wear if they gave it, else empty." },
     color: { type: "string", description: "Event color as #RRGGBB if they asked for one: use the matching color from the list given (red, orange, green…); for another color pick a muted hex. \"none\" = back to automatic. Else empty." },
     hide: { type: "boolean", description: "true if they want it removed/hidden/deleted (e.g. cancelled, not going)." },
-    date: { type: "string", description: "Homebase-calendar events only: new date YYYY-MM-DD if they moved it, else empty." },
-    start: { type: "string", description: "Homebase-calendar events only: new start HH:MM 24-hour, \"none\" for all day, else empty." },
-    end: { type: "string", description: "Homebase-calendar events only: new end HH:MM, else empty." },
-    location: { type: "string", description: "Homebase-calendar events only: new place, else empty." },
+    date: { type: "string", description: "New date YYYY-MM-DD if they moved it, else empty." },
+    start: { type: "string", description: "New start HH:MM 24-hour, \"none\" for all day, else empty." },
+    end: { type: "string", description: "New end HH:MM, else empty." },
+    location: { type: "string", description: "New place, else empty." },
+    series: { type: "boolean", description: "true if a new start/end time or place is for the whole weekly series from this date on (\"the series\", \"every week\", \"from now on\", \"all of them\"); false for just this date. Never write the change into note_add instead of doing it." },
     person: { type: "string", description: "Homebase-calendar events only: who it's for, exactly one family name, \"none\" to clear, else empty." },
     todo: {
       type: "object",
@@ -346,7 +350,9 @@ Deno.serve(async (req) => {
         `They'll say in a few words what to change, or ask a question about it (then answer in reply and change nothing). ` +
         `Only change what they asked for and leave every other field empty. ` +
         (hb ? `This event was made in Homebase, so it can also be moved (date, time, place, who it's for). `
-            : `This event comes from a synced calendar: you can't move it; date, start, end, location and person stay empty. `) +
+            : `This event comes from a synced calendar. You can still move it inside Homebase (date, start, end, location) when they say it changed; ` +
+              `the original calendar isn't touched. Person stays empty. `) +
+        `To change the time of a weekly series, set start (and end) and series=true; don't just write it in a note. ` +
         IN_APP + `\n\nDrivers you can pick from: ${drivers.join(", ") || "(none)"}\n\n` + context;
       const user =
         `The event:\n` +
@@ -377,10 +383,11 @@ Deno.serve(async (req) => {
           uniform: clip(plan.uniform, 100) || undefined,
           color: nm(plan.color) === "none" ? null : ok(/^#[0-9A-Fa-f]{6}$/, plan.color) || undefined,
           hide: !!plan.hide,
-          date: hb ? ok(DATE, plan.date) || undefined : undefined,
-          start: hb ? (plan.start === "none" ? null : ok(TIME, plan.start) || undefined) : undefined,
-          end: hb ? ok(TIME, plan.end) || undefined : undefined,
-          location: hb ? clip(plan.location, 200) || undefined : undefined,
+          date: ok(DATE, plan.date) || undefined,
+          start: plan.start === "none" ? null : ok(TIME, plan.start) || undefined,
+          end: ok(TIME, plan.end) || undefined,
+          location: clip(plan.location, 200) || undefined,
+          series: !!plan.series,
           person_id: hb ? (pp === "none" ? null : personId(plan.person) || undefined) : undefined,
         },
         todo: plan.todo?.add && clip(plan.todo.title, 200)
@@ -427,8 +434,24 @@ Deno.serve(async (req) => {
       `They'll tell you in a few words what to do with it. Turn that into changes; only change what they asked for, and leave every other field empty. ` +
       `Work out dates from today ("Thursday" = the coming Thursday). If they ask a question about the request, answer it in reply and use action "keep". ` +
       `If they want it on the calendar, fill in calendar using the request's date, time and place unless they said otherwise. ` +
+      `Before adding, look at the calendar events listed: if the request is about one of them (a changed time or place, a cancellation, "update the invite", ` +
+      `the same practice/game/lesson on that day), set calendar.event to its tag and fill in its full new date, start, end and location, so that event is changed; ` +
+      `never add a second copy. If two listed events are the same thing, pick the [synced calendar] one. Use remove only when it's cancelled. ` +
+      `If the change is for every week from now on, set calendar.series. ` +
       `If they say to deal with it later ("next week", "remind me Monday"), set start_date and use action "mine" (it waits in Later until then). ` + IN_APP + `\n\n` + context;
+    // What's already on the calendar around then, so a change ("practice moved to 6:30") updates that event instead of adding another.
+    const day0 = item.due_date || today;
+    const shiftDay = (d: string, n: number) => { const x = new Date(d + "T12:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+    const fromDay = item.due_date ? shiftDay(day0, -3) : today, toDay = shiftDay(day0, item.due_date ? 7 : 14);
+    const { data: near } = await db.from("events").select("id,uid,title,location,all_day,starts_at,ends_at,start_date,person_id")
+      .eq("household_id", hid).gte("end_date", fromDay).lte("start_date", toDay).order("start_date").order("starts_at").limit(80);
+    const tm = (t: string) => new Date(t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: HOME_TZ });
+    const nearList = (near || []).map((e, i) =>
+      `[e${i + 1}] ${weekday(e.start_date)}${e.all_day || !e.starts_at ? " (all day)" : " " + tm(e.starts_at) + (e.ends_at ? "–" + tm(e.ends_at) : "")}: ` +
+      `${clip(e.title, 120)}${e.location ? " @ " + clip(e.location, 80) : ""}${e.person_id && personName.get(e.person_id) ? " (for " + personName.get(e.person_id) + ")" : ""}` +
+      `${String(e.uid).startsWith("hb-") ? " [made in Homebase]" : " [synced calendar]"}`).join("\n");
     const user =
+      `Calendar events from ${fromDay} to ${toDay}:\n${nearList || "(none)"}\n\n` +
       `The request:\n` +
       `Title: ${item.title}\n` +
       `Due: ${item.due_date ? weekday(item.due_date) + " (" + item.due_date + ")" : "no date"}${item.due_time ? " at " + String(item.due_time).slice(0, 5) : ""}\n` +
@@ -442,6 +465,8 @@ Deno.serve(async (req) => {
     if (!plan) return json({ error: "Sorry, I didn't get that. Try saying it another way." }, 502);
     const p = nm(plan.person);
     const who = adultId(plan.assign_to);
+    const tag = /^e(\d+)$/.exec(String(plan.calendar?.event || "").trim());
+    const target = tag ? (near || [])[Number(tag[1]) - 1] : null;
     return json({
       reply: plan.reply,
       changes: {
@@ -454,7 +479,10 @@ Deno.serve(async (req) => {
       },
       action: plan.action === "assign" && !who ? "keep" : plan.action,
       assign_to: who || null,
-      calendar: plan.calendar?.add && DATE.test(plan.calendar.date) ? {
+      calendar: target && plan.calendar?.remove ? { event_id: target.id, remove: true }
+      : plan.calendar?.add && DATE.test(plan.calendar.date) ? {
+        event_id: target ? target.id : null,
+        series: !!(target && plan.calendar.series),
         title: clip(plan.calendar.title, 200) || item.title,
         date: plan.calendar.date,
         start: ok(TIME, plan.calendar.start),
