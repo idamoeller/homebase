@@ -59,7 +59,7 @@ Deno.serve(async (req) => {
     db.from("members").select("user_id,display_name").eq("household_id", hid),
     db.from("items").select("title,due_date,due_time,start_date,inbox,visibility,assigned_to,created_by,person_id,from_name,source,kind,response")
       .eq("household_id", hid).eq("dismissed", false).eq("done", false).limit(300),
-    db.from("events").select("connection_id,uid,title,location,all_day,starts_at,start_date,end_date,person_id,arrive_at")
+    db.from("events").select("connection_id,uid,title,location,all_day,starts_at,ends_at,start_date,end_date,person_id,arrive_at")
       .eq("household_id", hid).lte("start_date", weekEnd).gte("end_date", today).order("start_date").order("starts_at").limit(300),
     db.from("schedule").select("user_id,person_ids,kind,start_date,end_date,place,note")
       .eq("household_id", hid).gte("end_date", today).lte("start_date", addDays(today, 13)).order("start_date"),
@@ -85,6 +85,10 @@ Deno.serve(async (req) => {
   const ruleOf = new Map((rules || []).map((r) => [`${r.connection_id}|${r.title}|${r.dow}|${r.start_time}`, r]));
   const noteOf = new Map((notes || []).map((n) => [n.connection_id + "|" + n.uid, n]));
   const seen = new Set<string>();
+  const kidIds = new Set((people || []).filter((p) => p.kind === "kid").map((p) => p.id));
+  type KidEv = { day: string; start: number; end: number; title: string; kid: string; where: string; online: boolean; drop?: string; pick?: string };
+  const ONLINE = /\b(online|zoom|virtual|remote|teams|google meet|meet\.google)\b/i;
+  const kidEvs: KidEv[] = [];
   const evLines = (events || []).flatMap((e) => {
     const n = noteOf.get(e.connection_id + "|" + e.uid);
     if (n?.hidden) return [];
@@ -102,6 +106,11 @@ Deno.serve(async (req) => {
     const drop = n?.drop_off || rule?.drop_off, pick = n?.pick_up || rule?.pick_up;
     if (drop) bits.push(`${personName.get(drop) || "someone"} driving`);
     if (pick) bits.push(`${personName.get(pick) || "someone"} picking up`);
+    if (!e.all_day && e.starts_at && e.person_id && kidIds.has(e.person_id)) {
+      const start = new Date(e.starts_at).getTime();
+      const end = e.ends_at ? new Date(e.ends_at).getTime() : start + 3600000;
+      kidEvs.push({ day: e.start_date, start, end, title, kid: personName.get(e.person_id)!, where: clip(e.location, 50), online: ONLINE.test(`${title} ${e.location || ""}`), drop: drop || undefined, pick: pick || undefined });
+    }
     return ["- " + bits.join(" | ")];
   });
 
@@ -120,8 +129,40 @@ Deno.serve(async (req) => {
     .map((n) => `- ${n.category === "activity" ? "activity" : "school"} · ${clip(n.source, 50)}: ${(Array.isArray(n.bullets) ? n.bullets : []).slice(0, 4).map((b: unknown) => clip(String(b), 140)).join("; ") || clip(n.subject, 100)}`);
   const mealLines = (meals || []).map((m) => `- ${m.day === today ? "Tonight" : "Tomorrow"}: ${clip(m.text, 100)}`);
 
+  // Things the summary must always call out, worked out here so none slip past: missing drivers, clashes, urgent to-dos.
+  const flags: string[] = [];
+  const now = Date.now();
+  const lbl = (k: KidEv) => `${k.kid}'s ${k.title} ${weekday(k.day)} ${hhmm(new Date(k.start).toISOString())}`;
+  // Who's away (travel) on a day: the people on the entry, or the person with that login.
+  const awayOn = (day: string) => new Set((schedule || []).filter((s) => s.kind === "travel" && s.start_date <= day && s.end_date >= day)
+    .flatMap((s) => (s.person_ids || []).length ? s.person_ids : (people || []).filter((p) => p.user_id === s.user_id).map((p) => p.id)));
+  const upcoming = kidEvs.filter((k) => k.start > now);
+  for (const k of upcoming) {
+    if (!k.online && !k.drop && !k.pick) flags.push(`NO DRIVER: ${lbl(k)}`);
+    const away = awayOn(k.day);
+    for (const d of [k.drop, k.pick]) if (d && away.has(d)) flags.push(`DRIVER AWAY: ${personName.get(d)} is set to drive ${lbl(k)} but is traveling that day`);
+  }
+  for (let i = 0; i < upcoming.length; i++) for (let j = i + 1; j < upcoming.length; j++) {
+    const a = upcoming[i], b = upcoming[j];
+    if (a.start >= b.end || b.start >= a.end) continue;
+    // The same event from two calendars (same title and place, or same kid at the same minute) isn't a clash.
+    if ((a.title.toLowerCase() === b.title.toLowerCase() && a.where === b.where) || (a.kid === b.kid && a.start === b.start)) continue;
+    // Different kids where one is online at home: no clash. The same kid in two things at once always is.
+    if (a.kid !== b.kid && (a.online || b.online)) continue;
+    const shared = [a.drop, a.pick].filter((d) => d && (d === b.drop || d === b.pick));
+    flags.push(shared.length
+      ? `CONFLICT: ${personName.get(shared[0]!)} is driving both ${lbl(a)} and ${lbl(b)}, which overlap`
+      : `CONFLICT: ${lbl(a)} and ${lbl(b)} overlap${a.kid === b.kid ? " (same kid, two things at once)" : " (needs two drivers)"}`);
+  }
+  const tomorrow = addDays(today, 1);
+  for (const i of overdue) flags.push(`OVERDUE TO-DO: ${clip(i.title, 90)} (was due ${weekday(i.due_date!)})`);
+  for (const i of dueWeek.filter((x) => x.due_date! <= tomorrow)) flags.push(`DUE ${i.due_date === today ? "TODAY" : "TOMORROW"}: ${clip(i.title, 90)}${i.due_time ? " at " + i.due_time.slice(0, 5) : ""}`);
+  for (const i of asksForMe) flags.push(`NEEDS YOUR ANSWER: ${clip(i.title, 90)}${i.due_date ? " (" + weekday(i.due_date) + ")" : ""}`);
+  for (const i of waiting.filter((x) => x.due_date && x.due_date <= addDays(today, 2))) flags.push(`REQUEST DUE SOON, NOT SORTED: ${clip(i.title, 90)} (${weekday(i.due_date!)})`);
+
   // Everything the summary is written from. The same picture → the same summary, no new Claude call.
   const facts =
+    `FLAGS (${flags.length}):\n${flags.slice(0, 15).map((f) => "- " + f).join("\n") || "(none)"}${flags.length > 15 ? `\n(and ${flags.length - 15} more)` : ""}\n\n` +
     `Who's where, next two weeks:\n${schedLines.join("\n") || "(nothing)"}\n\n` +
     `Calendar, today through ${weekday(weekEnd)}:\n${evLines.join("\n") || "(nothing)"}\n\n` +
     `Their overdue to-dos (${overdue.length}):\n${overdue.map(todo).join("\n") || "(none)"}\n\n` +
@@ -131,7 +172,7 @@ Deno.serve(async (req) => {
     `Unsorted items in Requests (${waiting.length}):\n${waiting.slice(0, 15).map((i) => `- ${clip(i.title, 110)}${i.due_date ? " (" + weekday(i.due_date) + ")" : ""} from ${i.source === "email" ? "email" : clip(i.from_name, 30) || "family"}`).join("\n") || "(none)"}\n\n` +
     `School news (last week) and activity news (last two weeks):\n${newsLines.join("\n") || "(none)"}\n\n` +
     `Dinner:\n${mealLines.join("\n") || "(nothing planned)"}`;
-  const hash = await sha(`${today}|${part}|${MODEL}|v1|${facts}`);
+  const hash = await sha(`${today}|${part}|${MODEL}|v2|${facts}`);
 
   const { data: saved } = await db.from("briefs").select("hash,text,made_at").eq("user_id", me).maybeSingle();
   // Refresh asks Claude again even when nothing changed (but not more than every 15 seconds).
@@ -145,9 +186,11 @@ Deno.serve(async (req) => {
     ((instr || []).length ? `The family's standing instructions (follow them):\n${(instr || []).map((r) => "- " + clip(r.text, 300)).join("\n")}\n\n` : "") +
     `You write the short summary at the top of Homebase, ${member.display_name}'s family-logistics app. Kids: ${kids || "none listed"}. ` +
     `Calendar titles may start with a kid's initial (O = Owen, P = Piper). It's ${weekday(today)}, ${part} (${String(hr).padStart(2, "0")}:00, ${HOME_TZ}).\n\n` +
-    `Write 2 to 4 short sentences, at most 70 words, plain text (no Markdown, lists, headings or emoji), speaking to ${member.display_name} as "you". ` +
-    `Lead with what matters most for the rest of today and the next few days: where they are, things that need their answer or are overdue, deadlines and sign-ups, ` +
-    `kid events with no driver while they're away, two things at once, and anything new or changed in school or activity news worth acting on. ` +
+    `Write 2 to 5 short sentences, at most 90 words, plain text (no Markdown, lists, headings or emoji), speaking to ${member.display_name} as "you". ` +
+    `Start with the FLAGS: every conflict, every kid event with no driver (or a driver who's away), and every overdue, due-today/tomorrow or waiting-for-your-answer to-do must be mentioned, ` +
+    `briefly, with its day and time; group similar ones ("no driver yet for Piper's Tue 6:30 and Fri 5:30") rather than dropping any. If there are more than fit, give the count of the rest. ` +
+    `If FLAGS is (none), say there are no conflicts or missing drivers. ` +
+    `Then, if there's room: where they are, deadlines and sign-ups, and anything new or changed in school or activity news worth acting on. ` +
     `Name days and times. Skip what's already over today${part === "evening" ? ", and lean toward tonight and tomorrow" : ""}. ` +
     `Don't list every event or repeat routine things; don't invent anything that isn't below; don't give advice beyond logistics. ` +
     `If little is going on, say so in one calm sentence.`;
