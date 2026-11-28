@@ -178,7 +178,7 @@ const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp
 
 type Known = { id: string; line: string };
 
-async function extract(client: Anthropic, family: string, known: Known[], watchedDomains: string[], msg: Msg): Promise<Extracted | null> {
+async function extract(client: Anthropic, family: string, known: Known[], watchedDomains: string[], msg: Msg, rules = ""): Promise<Extracted | null> {
   const system =
     `You help a busy working parent (Ida) who misses things buried in school and activity emails. ` +
     `Today is ${todayInHome()} (${HOME_TZ}).\n\nThe family:\n${family}\n\n` +
@@ -207,7 +207,9 @@ async function extract(client: Anthropic, family: string, known: Known[], watche
     `Separately, if the email is a school or activity newsletter or announcement, fill news_source and up to 5 short news ` +
     `highlights (FYI only, no action needed, one line each, naming the child when it's clearly about one); otherwise leave them empty. ` +
     `Set news_category: school for the kids' schools, activity for music, camps, sports, RSM and anything else outside school. A one-off note from a music ` +
-    `teacher, coach or program counts as an announcement. A camp or program announcing its sessions or registration dates counts even when it's promotional; other ad mail doesn't.`;
+    `teacher, coach or program counts as an announcement. A camp or program announcing its sessions or registration dates counts even when it's promotional; other ad mail doesn't.` +
+    (rules ? `\n\nThe family's own standing instructions (from Homebase's Instructions page). Always follow them; they win over everything above. ` +
+      `When one says not to pull something in, return no items for it (relevant=false if nothing else qualifies):\n${rules}` : "");
 
   // deno-lint-ignore no-explicit-any
   const content: any[] = [];
@@ -443,6 +445,8 @@ Deno.serve(async (req) => {
 
   const today = todayInHome();
   const { data: people } = await admin.from("people").select("id,name,kind,about,user_id").eq("household_id", conn.household_id);
+  const { data: ruleRows } = await admin.from("instructions").select("text").eq("household_id", conn.household_id).order("created_at");
+  const rules = (ruleRows || []).map((r) => `- ${String(r.text).trim()}`).join("\n");
   const personIds = new Map((people || []).map((p) => [p.name.toLowerCase(), p.id]));
   const family = (people || []).map((p) =>
     `- ${p.name} (${p.kind === "kid" ? "child" : p.kind === "helper" ? "grandparent/helper" : p.name.toLowerCase() === "ida" ? "Ida herself" : "parent"})` +
@@ -473,7 +477,7 @@ Deno.serve(async (req) => {
   const done: string[] = [...seen]; // ids the script can stop resending
   for (const m of fresh) {
     try {
-      const out = await extract(client, family, known, watchedDomains, m);
+      const out = await extract(client, family, known, watchedDomains, m, rules);
       const link = `https://mail.google.com/mail/${account ? `?authuser=${encodeURIComponent(account)}` : "u/0/"}#all/${m.id}`;
       let found = 0;
       if (out?.trip?.is_trip && await fileTrip(conn, people || [], out.trip, m, link)) { found++; trips++; }

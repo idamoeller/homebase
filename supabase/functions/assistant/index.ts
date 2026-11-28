@@ -517,14 +517,18 @@ Deno.serve(async (req) => {
     db.from("event_notes").select("connection_id,uid,title,note,drop_off,pick_up,hidden,arrive_at,uniform").eq("household_id", hid),
     db.from("event_rules").select("connection_id,title,dow,start_time,drop_off,pick_up").eq("household_id", hid),
   ]);
-  const [{ data: docs }, { data: meals }, { data: news }, { data: conns }] = await Promise.all([
+  const [{ data: docs }, { data: meals }, { data: news }, { data: conns }, { data: instr }] = await Promise.all([
     db.from("documents").select("id,kind,title,url,file_path,file_type,file_size,person_id,category,notes,visibility,created_at")
       .eq("household_id", hid).order("created_at", { ascending: false }).limit(200),
     db.from("meals").select("day,text").eq("household_id", hid).gte("day", addDays(today, -7)).lte("day", addDays(today, 21)).order("day"),
     db.from("school_news").select("source,person,subject,bullets,link,email_date,category,hidden_by").eq("household_id", hid)
       .gte("email_date", addDays(today, -21)).order("email_date", { ascending: false }).limit(40),
     db.from("connections").select("kind,name,person_id,visibility,last_synced_at,event_count").eq("household_id", hid),
+    db.from("instructions").select("text").eq("household_id", hid).order("created_at"),
   ]);
+  // The family's own standing instructions (Instructions page): they win over the defaults below.
+  const instrText = (instr || []).length
+    ? `The family's standing instructions (from Homebase's Instructions page). Always follow them; they win over your defaults:\n` + (instr || []).map((r) => `- ${clip(r.text, 500)}`).join("\n") + "\n\n" : "";
   // Weekly driver rules: same calendar, title, weekday and start time (home time zone).
   const ruleOf = new Map((rules || []).map((r) => [`${r.connection_id}|${r.title}|${r.dow}|${r.start_time}`, r]));
   const dowFmt = new Intl.DateTimeFormat("en-US", { timeZone: HOME_TZ, weekday: "short" });
@@ -586,7 +590,7 @@ Deno.serve(async (req) => {
     (Array.isArray(n.bullets) && n.bullets.length ? " — " + n.bullets.map((b: unknown) => clip(typeof b === "string" ? b : JSON.stringify(b), 200)).join("; ") : "") + (n.link ? ` (${n.link})` : ""));
   const connLines = (conns || []).filter((c) => c.kind !== "homebase").map((c) => `- ${c.name} (${c.kind === "gmail" ? "email reader" : "calendar"}${c.person_id && personName.get(c.person_id) ? ", " + personName.get(c.person_id) : ""})`);
 
-  const system =
+  const system = instrText +
     `You are Homebase, a calm, practical chief of staff for ${member.display_name}'s family. Today is ${weekday(today)} (${today}, ${HOME_TZ}). ` +
     `Help them prioritize, plan the week, spot conflicts (two places at once, a parent traveling on a pickup day), and draft short notes or messages. ` +
     `Be brief and concrete: lead with the answer, use short lists, name days and times. Don't invent facts that aren't below; ` +

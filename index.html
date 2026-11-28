@@ -192,6 +192,16 @@
   .item:first-child{border-top:0}
   .card .item{padding:12px 0}
   .item .body{flex:1;min-width:0;cursor:pointer}
+  .item .laterbtn{flex:none;align-self:center;white-space:nowrap}
+  .item[draggable="true"]{cursor:grab}
+  .item.dragging{opacity:.45}
+  .dropzone{border-radius:var(--r);outline:2px dashed transparent;outline-offset:3px;transition:outline-color .12s}
+  .dropzone.over{outline-color:var(--accent,#2C6B45)}
+  .dropzone .empty{min-height:56px}
+  .instradd{display:flex;gap:8px;align-items:stretch;margin:0 0 14px}
+  .instradd textarea{flex:1;min-height:64px;resize:vertical;font-size:14px;line-height:1.4;padding:9px 11px}
+  .instradd .btn{align-self:stretch}
+  .item.instr .btn{flex:none;align-self:center}
   .item .title{font-weight:500;word-wrap:break-word}
   .item.done .title{text-decoration:line-through;color:var(--muted)}
   .item .meta{display:flex;flex-wrap:wrap;gap:6px 8px;margin-top:4px;align-items:center;font-size:13px;color:var(--muted)}
@@ -513,7 +523,7 @@ function attachmentsOf(m) {
 <script>
 (function(){
   // Bumped with every release, so an open or cached page can tell it's out of date.
-  var APP_VERSION='20261128-5';
+  var APP_VERSION='20261128-6';
   var SUPABASE_URL = 'https://dufbnditthfnnchnvauu.supabase.co';
   var SUPABASE_KEY = 'sb_publishable_77y6hL-fIGu-iEa2DVs-ow_W-OtGtIF';
   // Read the email link's hash before the Supabase client consumes and clears it.
@@ -545,6 +555,7 @@ function attachmentsOf(m) {
     laptop:'<rect x="4.5" y="5" width="15" height="10.5"/><path d="M2 19h20"/>',
     doc:'<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>',
     link:'<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+    sliders:'<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><path d="M14 4v4M8 10v4M16 16v4"/>',
     left:'<path d="M15 5l-7 7 7 7"/>',
     wsun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
     wpart:'<circle cx="8" cy="8.5" r="2.5"/><path d="M8 3.5v1M3 8.5h1M4.6 5.1l.7.7M11.4 5.1l-.7.7"/><path d="M9 19h8a3.5 3.5 0 0 0 .4-7 5 5 0 0 0-9.6 1.2A2.9 2.9 0 0 0 9 19z"/>',
@@ -563,7 +574,7 @@ function attachmentsOf(m) {
   var S = {
     session:null, loading:true, authMode:'in', authEmail:'', authMsg:'', recovering:fromRecoveryLink,
     authErr:emailLinkFailed?'That email link has expired or was already used. If you need a new password, use "Forgot your password?" below.':'',
-    household:null, me:null, members:[], people:[], items:[], schedule:[], connections:[], events:[], syncing:{}, watch:[], news:[], inboxView:'all', meals:{}, erules:{}, docs:[], docWho:'all', docQ:'', uploading:0, enotes:{}, ctx:null, sorted:loadSorted(), direct:{}, dimgs:{}, directBusy:{}, ctxBusy:false, chat:loadChat(), chatDraft:'', anytimeOpen:(function(){ try{ return !!localStorage.getItem('hb-anytime'); }catch(e){ return false; } })(), chatBusy:false, wx:{}, geo:{}, calView:'week', calStart:null, calMonth:null, evFrom:null, evTo:null,
+    household:null, me:null, instr:[], members:[], people:[], items:[], schedule:[], connections:[], events:[], syncing:{}, watch:[], news:[], inboxView:'all', meals:{}, erules:{}, docs:[], docWho:'all', docQ:'', uploading:0, enotes:{}, ctx:null, sorted:loadSorted(), direct:{}, dimgs:{}, directBusy:{}, ctxBusy:false, chat:loadChat(), chatDraft:'', anytimeOpen:(function(){ try{ return !!localStorage.getItem('hb-anytime'); }catch(e){ return false; } })(), chatBusy:false, wx:{}, geo:{}, calView:'week', calStart:null, calMonth:null, evFrom:null, evTo:null,
     tab:'today', view:'mine', sheet:null, toast:'', push:{state:'checking', busy:false, lost:false}
   };
 
@@ -694,13 +705,15 @@ function attachmentsOf(m) {
         sb.from('event_notes').select('*').eq('household_id',hid),
         sb.from('documents').select('*').eq('household_id',hid).order('created_at',{ascending:false}),
         sb.from('event_rules').select('*').eq('household_id',hid),
-        sb.from('meals').select('day,text').eq('household_id',hid).gte('day',addDays(today(),-7)).lte('day',addDays(today(),60))
+        sb.from('meals').select('day,text').eq('household_id',hid).gte('day',addDays(today(),-7)).lte('day',addDays(today(),60)),
+        sb.from('instructions').select('*').eq('household_id',hid).order('created_at')
       ]).then(function(rs){
         for(var j=0;j<rs.length;j++) if(rs[j].error) throw rs[j].error;
         S.household=rs[0].data; S.people=rs[1].data||[]; S.items=rs[2].data||[]; S.schedule=rs[3].data||[];
         S.connections=rs[4].data||[]; S.events=rs[5].data||[]; S.watch=rs[6].data||[]; S.news=rs[7].data||[];
         S.docs=rs[9].data||[];
         S.meals={}; (rs[11].data||[]).forEach(function(m){ S.meals[m.day]=m.text; });
+        S.instr=rs[12].data||[];
         S.erules={}; (rs[10].data||[]).forEach(function(r){ S.erules[ruleKey(r)]=r; });
         S.enotes={}; (rs[8].data||[]).forEach(function(n){ S.enotes[n.connection_id+'|'+n.uid]=n; });
         S.evFrom=addDays(today(),-1); S.evTo=addDays(today(),21);
@@ -916,7 +929,7 @@ function attachmentsOf(m) {
   }
   // Where they are, so "this week" or "these" means what's on their screen.
   function pageContext(){
-    var name={calendar:'Calendar',tasks:'To-dos',schedule:'Who\'s where',inbox:'Requests',family:'Family',docs:'Documents',connections:'Connections'}[S.tab]||S.tab;
+    var name={calendar:'Calendar',tasks:'To-dos',schedule:'Who\'s where',inbox:'Requests',family:'Family',docs:'Documents',connections:'Connections',settings:'Settings'}[S.tab]||S.tab;
     var x='They typed this in the Tell Homebase box at the top of the '+name+' page';
     if(S.tab==='calendar'){
       var r=calRange&&calRange();
@@ -931,7 +944,8 @@ function attachmentsOf(m) {
     inbox:'\u201cwhat\u2019s due this week?\u201d',
     family:'\u201cPiper has piano Thursdays at 4\u201d',
     docs:'\u201cwhen is the last day of school?\u201d',
-    connections:'\u201cwhy didn\u2019t the TeamSnap games show up?\u201d'
+    connections:'\u201cwhy didn\u2019t the TeamSnap games show up?\u201d',
+    settings:'\u201cwhat instructions am I using?\u201d'
   };
   function topBoxHTML(){
     var busy=S.chatBusy, rep=S.topReply&&S.topReply.tab===S.tab?S.topReply.text:'';
@@ -1118,6 +1132,7 @@ function attachmentsOf(m) {
     else if(S.tab==='schedule') body=scheduleHTML();
     else if(S.tab==='inbox') body=inboxHTML();
     else if(S.tab==='connections') body=connectionsHTML();
+    else if(S.tab==='settings') body=settingsHTML();
     else if(S.tab==='docs') body=docsHTML();
     else if(S.tab==='calendar') body=calendarHTML();
     else body=familyHTML();
@@ -1129,7 +1144,7 @@ function attachmentsOf(m) {
     if(canRequests()) tabs.push(['inbox','inbox','Requests','Requests',inboxN]);
     tabs.push(['family','family','Family','Family',0]);
     // Connections lives in the sidebar (and on the Family page on phones), not the bottom bar.
-    var sideTabs=tabs.concat([['docs','doc','Documents','',0],['connections','link','Connections','',0]]);
+    var sideTabs=tabs.concat([['docs','doc','Documents','',0],['connections','link','Connections','',0],['settings','sliders','Settings','',0]]);
     var side='<aside class="side">'+
       '<div class="wordmark"><b>Homebase</b><span class="eyebrow">'+esc(S.household.name)+'</span></div>'+
       sideTabs.map(function(t){
@@ -1169,6 +1184,16 @@ function attachmentsOf(m) {
 
   // A to-do for later: hidden from the to-do list and Today until its start date.
   function isLater(it){ return !!(it.start_date && it.start_date>today()); }
+  // "For later" with no day: parked in Later until moved back (shown as Someday).
+  var SOMEDAY='2999-12-31';
+  function isSomeday(it){ return it.start_date===SOMEDAY; }
+  function setLater(id,later){
+    var it=find(id); if(!it) return;
+    var old=it.start_date||null, nv=later?(isLater(it)?old:SOMEDAY):null;
+    if(nv===old) return;
+    patchItem(id,{start_date:nv});
+    toast(later?'Moved to Later':'Moved to your list',null,function(){ patchItem(id,{start_date:old},'Undone'); });
+  }
 
   function itemHTML(it){
     var chips=[];
@@ -1185,7 +1210,8 @@ function attachmentsOf(m) {
       else if(it.response==='declined') chips.push('<span class="chip warn">'+(mineReq?'You said you can\'t':esc(nameOf(it.assigned_to))+' can\'t')+'</span>');
       else if(it.assigned_to!==uid()) chips.push('<span class="chip warn">Waiting on '+esc(nameOf(it.assigned_to))+'</span>');
     }
-    if(isLater(it)) chips.push('<span class="chip plain">Starts '+esc(dayLabel(it.start_date))+'</span>');
+    if(isSomeday(it)) chips.push('<span class="chip plain">Someday</span>');
+    else if(isLater(it)) chips.push('<span class="chip plain">Starts '+esc(dayLabel(it.start_date))+'</span>');
     if(it.from_name) chips.push('<span>from '+esc(it.from_name)+'</span>');
     else if(it.created_by!==uid()) chips.push('<span>from '+esc(nameOf(it.created_by))+'</span>');
     if(it.due_date && !it.done && it.due_date<today()) chips.push('<span class="chip warn">Overdue</span>');
@@ -1194,11 +1220,14 @@ function attachmentsOf(m) {
       ask='<div class="actions"><button class="btn small" data-act="accept" data-id="'+it.id+'">I\'ve got it</button>'+
           '<button class="btn small ghost" data-act="decline" data-id="'+it.id+'">I can\'t</button></div>';
     }
-    return '<div class="item'+(it.done?' done':'')+'">'+
+    var movable=!it.done && !it.inbox && S.tab==='tasks';
+    return '<div class="item'+(it.done?' done':'')+'"'+(movable?' draggable="true" data-drag-item="'+it.id+'"':'')+'>'+
       '<button class="check'+(it.done?' on':'')+'" data-act="toggle-done" data-id="'+it.id+'" aria-label="Mark done">'+(it.done?'✓':'')+'</button>'+
       '<div class="body" data-act="edit" data-id="'+it.id+'"><div class="title">'+esc(it.title)+'</div>'+
         (it.notes?'<div class="sub">'+esc(it.notes)+'</div>':'')+
         '<div class="meta">'+chips.join('')+'</div>'+ask+'</div>'+
+      (movable?(isLater(it)?'<button class="btn small ghost laterbtn" type="button" data-act="now" data-id="'+it.id+'">Do now</button>'
+        :'<button class="btn small ghost laterbtn" type="button" data-act="later" data-id="'+it.id+'">For later</button>'):'')+
       '</div>';
   }
 
@@ -1620,13 +1649,13 @@ function attachmentsOf(m) {
       return true;
     });
     var open=list.filter(function(it){ return !it.done && !isLater(it); });
-    var later=list.filter(function(it){ return !it.done && isLater(it); }).sort(function(a,b){ return a.start_date.localeCompare(b.start_date); });
+    var later=list.filter(function(it){ return !it.done && isLater(it); }).sort(function(a,b){ return a.start_date.localeCompare(b.start_date); }); // Someday sorts last
     var done=list.filter(function(it){ return it.done; }).sort(function(a,b){ return (b.done_at||'').localeCompare(a.done_at||''); }).slice(0,10);
     var h='<header class="top"><div><div class="eyebrow">To-dos</div><h1>What needs doing</h1></div><button class="btn ink" data-act="new-item">Add</button></header>'+
       '<div class="seg" style="margin-bottom:16px">'+views.map(function(v){ return '<button data-act="view" data-v="'+v[0]+'" class="'+(S.view===v[0]?'on':'')+'">'+v[1]+'</button>'; }).join('')+'</div>'+
-      listHTML(open,'Nothing here. Nice.');
-    h+='<h2 class="lbl" style="margin-top:28px">Later</h2><div class="sub" style="margin:-4px 0 10px">Moves up to your list on its start day.</div>'+
-      listHTML(later,'Nothing here yet. Give a to-do a \u201cStart on\u201d date, or tell Homebase \u201cnext week\u201d.');
+      '<div class="dropzone" data-drop-later="now">'+listHTML(open,'Nothing here. Nice.')+'</div>';
+    h+='<h2 class="lbl" style="margin-top:28px">Later</h2><div class="sub" style="margin:-4px 0 10px">Dated ones move up to your list on their start day; Someday ones wait until you bring them back. Drag to-dos between the lists, or use For later / Do now.</div>'+
+      '<div class="dropzone" data-drop-later="later">'+listHTML(later,'Nothing here yet. Tap \u201cFor later\u201d on a to-do or drag it here.')+'</div>';
     if(done.length) h+='<h2 class="lbl" style="margin-top:28px">Recently done</h2>'+listHTML(done,'');
     return h;
   }
@@ -2022,6 +2051,22 @@ function attachmentsOf(m) {
     });
   }
 
+  // Settings: the family's standing instructions. The email reader and every Tell Homebase / Ask Homebase box follow them.
+  function settingsHTML(){
+    var list=S.instr||[];
+    var h='<header class="top"><div><div class="eyebrow">Settings</div><h1>How Homebase behaves</h1></div></header>'+
+      '<h2 class="lbl">Instructions</h2>'+
+      '<div class="sub" style="margin:-4px 0 12px">Homebase follows these when it reads your email and in every Tell Homebase box. '+
+        'Write one in plain words. Delete it when you change your mind. Everyone with a login shares the same list.</div>'+
+      '<form class="instradd" data-form="instr-add"><textarea name="text" maxlength="500" placeholder="e.g. \u201cDon\u2019t pull in RSM homework emails\u201d or \u201cPut Owen\u2019s games on the calendar with a 30-minute early arrival\u201d">'+esc(S.instrDraft||'')+'</textarea>'+
+        '<button class="btn" type="submit">Add</button></form>';
+    h+=list.length?'<div class="list">'+list.map(function(r){
+      return '<div class="item instr"><div class="body" style="cursor:default"><div class="title">'+esc(r.text)+'</div>'+
+        '<div class="meta"><span>Added '+esc(dayLabel(String(r.created_at).slice(0,10)))+(r.created_by&&r.created_by!==uid()?' by '+esc(nameOf(r.created_by)):'')+'</span></div></div>'+
+        '<button class="btn small ghost danger" type="button" data-act="instr-del" data-id="'+r.id+'">Delete</button></div>';
+    }).join('')+'</div>':'<div class="empty">No instructions yet. Homebase uses its usual judgment.</div>';
+    return h;
+  }
   function connectionsHTML(){
     var cals=S.connections.filter(function(c){ return c.kind==='ics' || c.kind==='file'; });
     var whoOpts='<option value="">Whole family</option>'+peopleSorted().map(function(p){
@@ -2169,7 +2214,7 @@ function attachmentsOf(m) {
       (canAsk?'<label style="display:flex;gap:8px;align-items:center;font-size:14px;font-weight:400;letter-spacing:0;text-transform:none;color:var(--ink)"><input type="checkbox" name="ask"'+(it.kind==='request'?' checked':'')+'> Ask them to confirm ("I\'ve got it" / "I can\'t")</label>':'')+
       '<div class="row2"><div><label>Due date</label><input type="date" name="due_date" value="'+esc(it.due_date||'')+'"></div>'+
         '<div><label>Time</label><input type="time" name="due_time" value="'+esc((it.due_time||'').slice(0,5))+'"></div></div>'+
-      '<div><label>Start on (hidden until then)</label><input type="date" name="start_date" value="'+esc(it.start_date||'')+'"></div>'+
+      '<div><label>Start on (hidden until then)</label><input type="date" name="start_date" value="'+esc(it.start_date&&it.start_date!==SOMEDAY?it.start_date:'')+'"'+(it.start_date===SOMEDAY?' placeholder="Someday" data-someday="1"':'')+'></div>'+
       '<div><label>Notes</label><textarea name="notes">'+esc(it.notes||'')+'</textarea></div>'+
       '<div class="actions"><button class="btn" type="submit">'+(share?'Add to family to-dos':isNew?'Add':'Save')+'</button>'+
         '<button class="btn ghost" type="button" data-act="close-sheet">Cancel</button>'+
@@ -2660,7 +2705,7 @@ function attachmentsOf(m) {
     var f=app.querySelector('form[data-form="item"]'); if(!f) return;
     var it=S.sheet.item;
     it.title=f.title.value; it.notes=f.notes.value; it.due_date=f.due_date.value||null; it.due_time=f.due_time.value||null;
-    if(f.start_date) it.start_date=f.start_date.value||null;
+    if(f.start_date) it.start_date=f.start_date.value||(f.start_date.getAttribute('data-someday')?SOMEDAY:null);
     if(f.assigned_to) it.assigned_to=f.assigned_to.value||null;
     if(f.person_id) it.person_id=f.person_id.value||null;
     if(f.ask) it.kind=f.ask.checked?'request':'task';
@@ -2825,6 +2870,20 @@ function attachmentsOf(m) {
       case 'chat-ask': askHomebase(v); break;
       case 'chat-clear': S.chat=[]; S.chatDraft=''; S.chatImgs=[]; saveChat(); draw(); break;
       case 'chat-img-x': S.chatImgs.splice(+v,1); draw(); break;
+      case 'instr-del':
+        var gone=(S.instr||[]).filter(function(r){ return r.id===id; })[0]; if(!gone) break;
+        sb.from('instructions').delete().eq('id',id).then(function(r){
+          if(r.error) return fail(r.error);
+          S.instr=S.instr.filter(function(x){ return x.id!==id; });
+          toast('Deleted',null,function(){
+            sb.from('instructions').insert({household_id:gone.household_id,text:gone.text}).select().single().then(function(b){
+              if(b.error) return fail(b.error); S.instr.push(b.data); S.instr.sort(function(a,c){ return String(a.created_at).localeCompare(String(c.created_at)); }); toast('Put back');
+            });
+          });
+        });
+        break;
+      case 'later': setLater(id,true); break;
+      case 'now': setLater(id,false); break;
       case 'top-x': S.topReply=null; draw(); break;
       case 'top-more': S.topReply=null; S.tab='today'; window.scrollTo(0,0); draw(); setTimeout(scrollChat,0); break;
       case 'dimg-x': if(S.dimgs[id]){ S.dimgs[id].splice(+v,1); draw(); } break;
@@ -3013,6 +3072,27 @@ function attachmentsOf(m) {
     if(!files.length) return;
     e.preventDefault(); addChatImages(files,box?box.getAttribute('data-drop-img'):null);
   });
+  // To-dos: drag between your list and Later.
+  document.addEventListener('dragstart',function(e){
+    var r=e.target.closest&&e.target.closest('[data-drag-item]'); if(!r) return;
+    e.dataTransfer.setData('text/hb-item',r.getAttribute('data-drag-item')); e.dataTransfer.effectAllowed='move'; r.classList.add('dragging');
+  });
+  document.addEventListener('dragend',function(e){
+    var r=e.target.closest&&e.target.closest('[data-drag-item]'); if(r) r.classList.remove('dragging');
+    [].forEach.call(document.querySelectorAll('.dropzone.over'),function(z){ z.classList.remove('over'); });
+  });
+  document.addEventListener('dragover',function(e){
+    var z=e.target.closest&&e.target.closest('[data-drop-later]');
+    if(z && e.dataTransfer && [].indexOf.call(e.dataTransfer.types||[],'text/hb-item')>=0){ e.preventDefault(); z.classList.add('over'); }
+  });
+  document.addEventListener('dragleave',function(e){
+    var z=e.target.closest&&e.target.closest('[data-drop-later]'); if(z && !z.contains(e.relatedTarget)) z.classList.remove('over');
+  });
+  document.addEventListener('drop',function(e){
+    var z=e.target.closest&&e.target.closest('[data-drop-later]'); if(!z) return;
+    var id=e.dataTransfer&&e.dataTransfer.getData('text/hb-item'); if(!id) return;
+    e.preventDefault(); z.classList.remove('over'); setLater(id,z.getAttribute('data-drop-later')==='later');
+  });
   // Drop a screenshot on a request's Tell Homebase box.
   document.addEventListener('dragover',function(e){
     var b=e.target.closest&&e.target.closest('[data-drop-img]');
@@ -3033,6 +3113,7 @@ function attachmentsOf(m) {
   document.addEventListener('input',function(e){
     var f=e.target.form;
     if(e.target.name==='chat') S.chatDraft=e.target.value;
+    if(f && f.getAttribute && f.getAttribute('data-form')==='instr-add') S.instrDraft=e.target.value;
     if(e.target.getAttribute && e.target.getAttribute('data-direct')) S.direct[e.target.getAttribute('data-direct')]=e.target.value;
     if(e.target.getAttribute && e.target.getAttribute('data-meal')) S.mealDraft=[e.target.getAttribute('data-meal'),e.target.value];
     if(e.target.name==='docq'){
@@ -3058,6 +3139,14 @@ function attachmentsOf(m) {
     e.preventDefault();
     if(kind==='chat'){ askHomebase(f.chat.value); return; }
     if(kind==='top-direct'){ askHomebase(f.direct.value,true); return; }
+    if(kind==='instr-add'){
+      var itx=f.text.value.trim(); if(!itx) return;
+      sb.from('instructions').insert({household_id:S.household.id,text:itx}).select().single().then(function(r){
+        if(r.error) return fail(r.error);
+        S.instr.push(r.data); S.instrDraft=''; toast('Saved. Homebase will follow it from now on.');
+      });
+      return;
+    }
     if(kind==='direct'){ directItem(f.getAttribute('data-id'),f.direct.value); return; }
     if(kind==='ctx-direct'){ directNew(f.direct.value); return; }
     if(kind==='sched-direct'){ directSched(f.direct.value); return; }
@@ -3276,7 +3365,7 @@ function attachmentsOf(m) {
 
   // ── notifications (web push from the home-screen app; sent by the notify function) ──
   var VAPID_PUBLIC='BJgfeR7sV5lY8yIuEuI8THj6ECuC1FTey0j9WPUhmtHgMUJBgRksILPxhWmknG3KsZbn9e-qqCZms0JulDnAyMs';
-  var GO_TABS=['today','calendar','tasks','schedule','inbox','family','docs','connections'];
+  var GO_TABS=['today','calendar','tasks','schedule','inbox','family','docs','connections','settings'];
   var isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
   var standalone=navigator.standalone===true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
   var canPush='serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;

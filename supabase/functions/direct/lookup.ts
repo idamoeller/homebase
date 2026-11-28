@@ -34,12 +34,13 @@ export const LOOKUP_DEFS = [
 // deno-lint-ignore no-explicit-any
 export async function loadAppContext(db: any, hid: string, me: string, today: string, personName: Map<string, string>) {
   const shift = (n: number) => { const x = new Date(today + "T12:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
-  const [{ data: docs }, { data: meals }, { data: news }] = await Promise.all([
+  const [{ data: docs }, { data: meals }, { data: news }, { data: instr }] = await Promise.all([
     db.from("documents").select("id,kind,title,url,file_path,file_type,file_size,person_id,category,notes,visibility")
       .eq("household_id", hid).order("created_at", { ascending: false }).limit(200),
     db.from("meals").select("day,text").eq("household_id", hid).gte("day", shift(-3)).lte("day", shift(14)).order("day"),
     db.from("school_news").select("source,person,subject,email_date,hidden_by").eq("household_id", hid)
       .gte("email_date", shift(-14)).order("email_date", { ascending: false }).limit(25),
+    db.from("instructions").select("text").eq("household_id", hid).order("created_at"),
   ]);
   // deno-lint-ignore no-explicit-any
   const docLines = (docs || []).map((d: any) => `- [doc ${d.id}] ${clip(d.title, 120)}` +
@@ -51,7 +52,10 @@ export async function loadAppContext(db: any, hid: string, me: string, today: st
   const newsLines = (news || []).filter((n: any) => !(n.hidden_by || []).includes(me))
     // deno-lint-ignore no-explicit-any
     .map((n: any) => `- ${String(n.email_date).slice(0, 10)} ${clip(n.source, 50)}${n.person ? " (" + clip(n.person, 30) + ")" : ""}: ${clip(n.subject, 120)}`);
+  // deno-lint-ignore no-explicit-any
+  const instrLines = (instr || []).map((r: any) => `- ${clip(r.text, 500)}`);
   const text =
+    (instrLines.length ? `\n\nThe family's standing instructions (from Homebase's Instructions page). Always follow them; they win over your defaults:\n${instrLines.join("\n")}` : "") +
     `\n\nDocuments (open with read_document):\n${docLines.join("\n") || "(none saved)"}\n\n` +
     `Dinner plan:\n${mealLines.join("\n") || "(nothing planned)"}\n\n` +
     `Recent school and activity news (search_homebase for details):\n${newsLines.join("\n") || "(none)"}`;
