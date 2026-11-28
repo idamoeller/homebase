@@ -1,5 +1,5 @@
 // Homebase — the few-sentence summary at the top of Today, written by Claude for the signed-in person.
-//   POST {} → {text, made_at, cached}
+//   POST {} → {text, made_at, cached}   ·   POST {force:true} writes a fresh one (the Refresh button)
 // It gathers what that person can see (with their own login), fingerprints it, and only asks Claude again when the
 // fingerprint changes: a new part of the day (morning / afternoon / evening), a new request, a moved event, a new to-do…
 // The latest summary is saved in public.briefs, one row per person.
@@ -44,6 +44,8 @@ Deno.serve(async (req) => {
   const { data: u } = await db.auth.getUser(auth.replace(/^Bearer\s+/i, ""));
   if (!u?.user) return json({ error: "sign in first" }, 401);
   const me = u.user.id;
+  let force = false;
+  try { force = !!(await req.json())?.force; } catch { /* empty body */ }
 
   const { data: member } = await db.from("members").select("household_id,display_name").eq("user_id", me).maybeSingle();
   if (!member) return json({ error: "not in a household" }, 403);
@@ -132,7 +134,9 @@ Deno.serve(async (req) => {
   const hash = await sha(`${today}|${part}|${MODEL}|v1|${facts}`);
 
   const { data: saved } = await db.from("briefs").select("hash,text,made_at").eq("user_id", me).maybeSingle();
-  if (saved && saved.hash === hash) return json({ text: saved.text, made_at: saved.made_at, cached: true });
+  // Refresh asks Claude again even when nothing changed (but not more than every 15 seconds).
+  const fresh = saved && Date.now() - new Date(saved.made_at).getTime() < 15000;
+  if (saved && (force ? fresh : saved.hash === hash)) return json({ text: saved.text, made_at: saved.made_at, cached: true });
 
   const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
   if (!apiKey) return json({ error: "no API key" }, 503);

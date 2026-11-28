@@ -532,7 +532,7 @@ function attachmentsOf(m) {
 <script>
 (function(){
   // Bumped with every release, so an open or cached page can tell it's out of date.
-  var APP_VERSION='20261128-14';
+  var APP_VERSION='20261128-15';
   var SUPABASE_URL = 'https://dufbnditthfnnchnvauu.supabase.co';
   var SUPABASE_KEY = 'sb_publishable_77y6hL-fIGu-iEa2DVs-ow_W-OtGtIF';
   // Read the email link's hash before the Supabase client consumes and clears it.
@@ -736,18 +736,23 @@ function attachmentsOf(m) {
 
   // The summary at the top of Today, written by Claude (Edge Function `brief`). The server only asks Claude again
   // when something it's written from has changed, so asking often is cheap. Falls back to briefText() until it arrives.
-  function loadBrief(force){
-    if(!S.me || S.briefBusy) return;
+  function loadBrief(force,fresh){
+    // The Refresh button always goes (unless a refresh is already running); background checks wait their turn.
+    if(!S.me || (fresh?S.briefFresh:S.briefBusy)) return;
     if(!force && Date.now()-S.briefAt<90000) return;
-    S.briefBusy=true; S.briefAt=Date.now();
-    sb.functions.invoke('brief',{body:{}}).then(function(r){
-      S.briefBusy=false;
+    S.briefAt=Date.now();
+    if(fresh){ S.briefFresh=true; draw(); } else S.briefBusy=true;
+    var done=function(){ if(fresh) S.briefFresh=false; else S.briefBusy=false; };
+    sb.functions.invoke('brief',{body:fresh?{force:true}:{}}).then(function(r){
+      done();
+      if(fresh && (r.error || !r.data || !r.data.text)){ draw(); toast('Couldn\'t refresh the summary just now'); return; }
       if(r.error || !r.data || !r.data.text) return;
       var b={text:r.data.text,made_at:r.data.made_at,uid:uid()};
       var same=S.brief && S.brief.text===b.text && S.brief.uid===b.uid;
       S.brief=b; try{ localStorage.setItem('hb-brief',JSON.stringify(b)); }catch(e){}
       if(!same && S.tab==='today') draw();
-    },function(){ S.briefBusy=false; });
+      else if(fresh) draw();
+    },function(){ done(); if(fresh) draw(); });
   }
 
   // Adults with logins appear in People automatically (so they show on the request page).
@@ -1710,7 +1715,6 @@ function attachmentsOf(m) {
     var h='<header class="top"><div><div class="eyebrow">'+esc(new Date().toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric'}))+'</div>'+
       '<h1>'+greet+', '+esc(S.me.display_name)+'</h1></div>'+
       '<button class="btn ink" data-act="new-item">Add</button></header>';
-    h+=chatHTML();
     var ai=S.brief && S.brief.uid===uid() ? S.brief : null;
     if(S.tab==='today') setTimeout(function(){ loadBrief(false); },0);
     if(ai){
@@ -1719,9 +1723,11 @@ function attachmentsOf(m) {
         '<div class="briefnav">'+
           (nReq?'<button class="link" data-act="tab" data-v="inbox">'+nReq+' in Requests</button>':'')+
           '<button class="link" data-act="tab" data-v="tasks">To-dos</button>'+
-          '<span class="when">Updated '+esc(new Date(ai.made_at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}))+'</span>'+
+          '<span class="when">'+(S.briefFresh?'Refreshing…':'Updated '+esc(new Date(ai.made_at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})))+'</span>'+
+          '<button class="link" data-act="brief-refresh"'+(S.briefFresh?' disabled':'')+'>Refresh</button>'+
         '</div></div>';
     } else h+='<div class="card brief"><p>'+briefText()+'</p></div>';
+    h+=chatHTML();
 
     // Cards only show when they have something in them; the count sits on the right of the heading.
     var head=function(title,n,warn){ return '<h2 class="lbl cnt"><span>'+title+'</span><span class="n'+(warn?' warn':'')+'">'+n+'</span></h2>'; };
@@ -2716,6 +2722,7 @@ function attachmentsOf(m) {
       case 'push-off': pushOff(); break;
       case 'push-test': pushTest(); break;
       case 'push-forget': S.push.lost=false; pushRemember(false); draw(); break;
+      case 'brief-refresh': loadBrief(true,true); break;
       case 'tab': S.tab=v; window.scrollTo(0,0); if(v==='calendar'){ if(!S.calStart) S.calStart=today(); if(!S.calMonth) S.calMonth=today().slice(0,7); ensureRange(); } draw(); break;
       case 'view': S.view=v; draw(); break;
       case 'anytime-fold': S.anytimeOpen=!S.anytimeOpen; try{ localStorage.setItem('hb-anytime',S.anytimeOpen?'1':''); }catch(e){} draw(); break;
