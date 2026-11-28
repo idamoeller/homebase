@@ -206,6 +206,12 @@
   .instradd textarea{flex:1;min-height:64px;resize:vertical;font-size:14px;line-height:1.4;padding:9px 11px}
   .instradd .btn{align-self:stretch}
   .item.instr .btn{flex:none;align-self:center}
+  .colorset{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px 16px}
+  .colorset .crow{display:flex;align-items:center;gap:10px;font-size:14px}
+  .colorset .swatch{background:var(--c);width:24px;height:24px}
+  .addp.tagadd{margin:0 0 14px;padding-top:0;border-top:0}
+  @media (min-width:720px){.addp.tagadd{grid-template-columns:minmax(0,2fr) minmax(0,1.3fr) 120px}}
+  .item.instr .title .sq{display:inline-block;vertical-align:middle;margin-right:4px}
   .item .title{font-weight:500;word-wrap:break-word}
   .item.done .title{text-decoration:line-through;color:var(--muted)}
   .item .meta{display:flex;flex-wrap:wrap;gap:6px 8px;margin-top:4px;align-items:center;font-size:13px;color:var(--muted)}
@@ -532,7 +538,7 @@ function attachmentsOf(m) {
 <script>
 (function(){
   // Bumped with every release, so an open or cached page can tell it's out of date.
-  var APP_VERSION='20261128-15';
+  var APP_VERSION='20261128-16';
   var SUPABASE_URL = 'https://dufbnditthfnnchnvauu.supabase.co';
   var SUPABASE_KEY = 'sb_publishable_77y6hL-fIGu-iEa2DVs-ow_W-OtGtIF';
   // Read the email link's hash before the Supabase client consumes and clears it.
@@ -715,7 +721,8 @@ function attachmentsOf(m) {
         sb.from('documents').select('*').eq('household_id',hid).order('created_at',{ascending:false}),
         sb.from('event_rules').select('*').eq('household_id',hid),
         sb.from('meals').select('day,text').eq('household_id',hid).gte('day',addDays(today(),-7)).lte('day',addDays(today(),60)),
-        sb.from('instructions').select('*').eq('household_id',hid).order('created_at')
+        sb.from('instructions').select('*').eq('household_id',hid).order('created_at'),
+        sb.from('event_tags').select('*').eq('household_id',hid).order('keyword')
       ]).then(function(rs){
         for(var j=0;j<rs.length;j++) if(rs[j].error) throw rs[j].error;
         S.household=rs[0].data; S.people=rs[1].data||[]; S.items=rs[2].data||[]; S.schedule=rs[3].data||[];
@@ -723,6 +730,7 @@ function attachmentsOf(m) {
         S.docs=rs[9].data||[];
         S.meals={}; (rs[11].data||[]).forEach(function(m){ S.meals[m.day]=m.text; });
         S.instr=rs[12].data||[];
+        S.tags=rs[13].data||[];
         S.erules={}; (rs[10].data||[]).forEach(function(r){ S.erules[ruleKey(r)]=r; });
         S.enotes={}; (rs[8].data||[]).forEach(function(n){ S.enotes[n.connection_id+'|'+n.uid]=n; });
         S.evFrom=addDays(today(),-1); S.evTo=addDays(today(),21);
@@ -2186,14 +2194,31 @@ function attachmentsOf(m) {
         'Write one in plain words. Delete it when you change your mind. Everyone with a login shares the same list.</div>'+
       '<form class="instradd" data-form="instr-add"><textarea name="text" maxlength="500" placeholder="e.g. \u201cDon\u2019t pull in RSM homework emails\u201d or \u201cPut Owen\u2019s games on the calendar with a 30-minute early arrival\u201d">'+esc(S.instrDraft||'')+'</textarea>'+
         '<button class="btn" type="submit">Add</button></form>';
-    var colors='<h2 class="lbl" style="margin-top:28px">Colors</h2><div class="card">'+legendHTML('list')+
-      '<div class="sub" style="margin-top:12px">Change someone\'s color by clicking their square on the <button class="link" data-act="tab" data-v="family">Family</button> page.</div></div>';
+    var colors='<h2 class="lbl" style="margin-top:28px">Colors</h2>'+
+      '<div class="sub" style="margin:-4px 0 12px">Click a square to change a color, or tell Homebase (\u201cmake Piper teal\u201d).</div>'+
+      '<div class="card colorset">'+peopleSorted().map(function(p){
+        return '<div class="crow"><button class="tag pc swatch" data-act="pick-color" data-id="'+p.id+'"'+cvar(colorOf(p))+' aria-label="Change '+esc(p.name)+'\'s color"></button>'+
+          '<span>'+esc(p.user_id===uid()?p.name+' (you)':p.name)+'</span></div>';
+      }).join('')+
+      '<div class="crow"><button class="tag pc swatch" data-act="pick-color" data-id="family"'+cvar(familyColor())+' aria-label="Change the whole-family color"></button><span>Whole family</span></div></div>';
+    var tags=S.tags||[], tagOpts=peopleSorted().map(function(p){ return '<option value="'+p.id+'">'+esc(p.name)+'</option>'; }).join('');
+    var tagsH='<h2 class="lbl" style="margin-top:28px">Calendar tags</h2>'+
+      '<div class="sub" style="margin:-4px 0 12px">Events with this word in the title are for that person and show in their color, on every calendar, including new ones. '+
+        'You can also tell Homebase (\u201cGU13 is Piper\u2019s team\u201d).</div>'+
+      '<form class="addp tagadd" data-form="tag-add"><div><label>Word in the title</label><input type="text" name="word" maxlength="60" placeholder="GU13" required autocapitalize="off" autocorrect="off" spellcheck="false"></div>'+
+        '<div><label>Whose?</label><select name="person">'+tagOpts+'</select></div>'+
+        '<div style="align-self:end"><button class="btn field-btn" type="submit" style="width:100%">Add</button></div></form>'+
+      (tags.length?'<div class="list">'+tags.map(function(t){
+        var p=personById(t.person_id);
+        return '<div class="item instr"><div class="body" style="cursor:default"><div class="title"><span class="sq pc"'+cvar(p?colorOf(p):familyColor())+'></span> '+esc(t.keyword)+' \u2192 '+esc(p?p.name:'?')+'</div></div>'+
+          '<button class="btn small ghost danger" type="button" data-act="tag-del" data-id="'+t.id+'">Delete</button></div>';
+      }).join('')+'</div>':'<div class="empty">No tags yet.</div>');
     h+=list.length?'<div class="list">'+list.map(function(r){
       return '<div class="item instr"><div class="body" style="cursor:default"><div class="title">'+esc(r.text)+'</div>'+
         '<div class="meta"><span>Added '+esc(dayLabel(String(r.created_at).slice(0,10)))+(r.created_by&&r.created_by!==uid()?' by '+esc(nameOf(r.created_by)):'')+'</span></div></div>'+
         '<button class="btn small ghost danger" type="button" data-act="instr-del" data-id="'+r.id+'">Delete</button></div>';
     }).join('')+'</div>':'<div class="empty">No instructions yet. Homebase uses its usual judgment.</div>';
-    return h+colors;
+    return h+colors+tagsH;
   }
   function connectionsHTML(){
     var cals=S.connections.filter(function(c){ return c.kind==='ics' || c.kind==='file'; });
@@ -2481,6 +2506,7 @@ function attachmentsOf(m) {
       return r.data;
     });
   }
+  function sortTags(){ S.tags.sort(function(a,b){ return a.keyword.toLowerCase().localeCompare(b.keyword.toLowerCase()); }); }
   function reloadEvents(){
     var r=[S.evFrom||addDays(today(),-1),S.evTo||addDays(today(),21)]; S.evFrom=null; S.evTo=null; ensureRange(r);
     sb.from('event_notes').select('*').eq('household_id',S.household.id).then(function(n){
@@ -2784,6 +2810,18 @@ function attachmentsOf(m) {
         }); break;
       case 'chat-ask': S.direct.chat=v; ask('chat'); break;
       case 'chat-clear': S.chat=[]; delete S.direct.chat; delete S.dimgs.chat; delete S.reply.top; saveChat(); draw(); break;
+      case 'tag-del':
+        var tg=(S.tags||[]).filter(function(r){ return r.id===id; })[0]; if(!tg) break;
+        sb.from('event_tags').delete().eq('id',id).then(function(r){
+          if(r.error) return fail(r.error);
+          S.tags=S.tags.filter(function(x){ return x.id!==id; }); reloadEvents();
+          toast('Deleted',null,function(){
+            sb.from('event_tags').insert({id:tg.id,household_id:tg.household_id,keyword:tg.keyword,person_id:tg.person_id}).select().single().then(function(b){
+              if(b.error) return fail(b.error); S.tags.push(b.data); sortTags(); reloadEvents(); toast('Put back');
+            });
+          });
+        });
+        break;
       case 'instr-del':
         var gone=(S.instr||[]).filter(function(r){ return r.id===id; })[0]; if(!gone) break;
         sb.from('instructions').delete().eq('id',id).then(function(r){
@@ -3048,6 +3086,17 @@ function attachmentsOf(m) {
     var f=e.target, kind=f.getAttribute('data-form');
     if(!kind) return;
     e.preventDefault();
+    if(kind==='tag-add'){
+      var tw=f.word.value.trim(), tp=f.person.value; if(tw.length<2||!tp) return;
+      var same=(S.tags||[]).filter(function(t){ return t.keyword.toLowerCase()===tw.toLowerCase(); })[0];
+      (same?sb.from('event_tags').update({person_id:tp}).eq('id',same.id):sb.from('event_tags').insert({household_id:S.household.id,keyword:tw,person_id:tp}))
+        .select().single().then(function(r){
+          if(r.error) return fail(r.error);
+          S.tags=S.tags.filter(function(t){ return t.id!==r.data.id; }); S.tags.push(r.data); sortTags();
+          reloadEvents(); toast('Saved. Those events now show in '+(personById(tp)||{}).name+'\u2019s color.');
+        });
+      return;
+    }
     if(kind==='instr-add'){
       var itx=f.text.value.trim(); if(!itx) return;
       sb.from('instructions').insert({household_id:S.household.id,text:itx}).select().single().then(function(r){

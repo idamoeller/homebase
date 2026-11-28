@@ -157,6 +157,25 @@ const TOOL_DEFS = [
     } },
   },
   {
+    name: "set_color",
+    description: "Change a family member's color (or the whole-family color). Every event, to-do and Who's where entry for them uses it. Shown and editable on the Settings page.",
+    input_schema: { type: "object", additionalProperties: false, required: ["person", "color"], properties: {
+      person: S("One family name, or \"whole family\""), color: S("#RRGGBB, muted to suit the app (e.g. teal #1F7A8C, green #2C6B45, blue #3F5F8F, clay #9A5B2E, purple #6E4A7E, rose #B04A7A), or \"default\""),
+    } },
+  },
+  {
+    name: "add_event_tag",
+    description: "Save a calendar tag on the Settings page: every event whose title has this word or team name (\"GU13\", \"JSMS\", \"Mamba\") is for this person and shows in their color, on every calendar, now and for future events. Use this when they say a team, school, class or word belongs to someone, or ask for all of those events in someone's color.",
+    input_schema: { type: "object", additionalProperties: false, required: ["word", "person"], properties: {
+      word: S("The word or short phrase as it appears in event titles"), person: S("One family name"),
+    } },
+  },
+  {
+    name: "remove_event_tag",
+    description: "Delete a calendar tag they no longer want.",
+    input_schema: { type: "object", additionalProperties: false, required: ["tag_id"], properties: { tag_id: S("id from [tag …]") } },
+  },
+  {
     name: "add_instruction",
     description: "Save a standing rule on the Settings page (\"from now on…\", \"always…\", \"never…\", \"stop pulling in…\"). The email reader and every Tell Homebase box follow these. Only when they clearly want something to keep happening, not for a one-time request.",
     input_schema: { type: "object", additionalProperties: false, required: ["text"], properties: { text: S("The rule in plain words, as they'd say it") } },
@@ -522,6 +541,52 @@ function makeTools(ctx: { db: any; me: string; hid: string; today: string; peopl
       return { ok: true };
     },
     // deno-lint-ignore no-explicit-any
+    async set_color(a: any) {
+      const c = nm(a.color) === "default" ? null : /^#[0-9a-f]{6}$/i.test(a.color || "") ? String(a.color).toLowerCase() : undefined;
+      if (c === undefined) return fail("color must be #RRGGBB or default");
+      if (/^(the )?(whole )?family$/.test(nm(a.person))) {
+        const { data: h } = await db.from("households").select("family_color").eq("id", hid).single();
+        const { error } = await db.from("households").update({ family_color: c }).eq("id", hid);
+        if (error) return fail(error.message);
+        log.push({ op: "family_color", color: h?.family_color ?? null });
+        return { ok: true };
+      }
+      const p = people.find((x) => nm(x.name) === nm(a.person));
+      if (!p) return fail(`no one in the family is called ${a.person}`);
+      const { error } = await db.from("people").update({ color: c }).eq("id", p.id).eq("household_id", hid);
+      if (error) return fail(error.message);
+      log.push({ op: "person_color", id: p.id, color: p.color ?? null });
+      p.color = c;
+      return { ok: true };
+    },
+    // deno-lint-ignore no-explicit-any
+    async add_event_tag(a: any) {
+      const word = clip(a.word, 60).trim(), pid = personId(a.person);
+      if (word.length < 2) return fail("needs a word of 2+ letters");
+      if (!pid) return fail(`no one in the family is called ${a.person}`);
+      const { data: old } = await db.from("event_tags").select("id,keyword,person_id").eq("household_id", hid).ilike("keyword", word.replace(/[%_\\]/g, "\\$&")).maybeSingle();
+      if (old) {
+        const { error } = await db.from("event_tags").update({ person_id: pid }).eq("id", old.id);
+        if (error) return fail(error.message);
+        log.push({ op: "tag_update", id: old.id, person_id: old.person_id });
+      } else {
+        const { data, error } = await db.from("event_tags").insert({ household_id: hid, keyword: word, person_id: pid }).select("id").single();
+        if (error) return fail(error.message);
+        log.push({ op: "tag_delete", id: data.id });
+      }
+      const { count } = await db.from("events").select("id", { count: "exact", head: true }).eq("household_id", hid).eq("person_id", pid).gte("end_date", ctx.today).ilike("title", `%${word.replace(/[%_\\]/g, "\\$&")}%`);
+      return { ok: true, note: `saved on the Settings page; ${count ?? 0} upcoming events now show as ${a.person}'s, and new ones will too` };
+    },
+    // deno-lint-ignore no-explicit-any
+    async remove_event_tag(a: any) {
+      const { data: t } = await db.from("event_tags").select("id,keyword,person_id").eq("id", a.tag_id).eq("household_id", hid).maybeSingle();
+      if (!t) return fail("no such tag");
+      const { error } = await db.from("event_tags").delete().eq("id", t.id);
+      if (error) return fail(error.message);
+      log.push({ op: "tag_insert", id: t.id, keyword: t.keyword, person_id: t.person_id });
+      return { ok: true };
+    },
+    // deno-lint-ignore no-explicit-any
     async add_instruction(a: any) {
       const text = clip(a.text, 500);
       if (!text) return fail("needs the rule");
@@ -667,6 +732,11 @@ async function runUndo(db: any, hid: string, ops: any[]) {
     else if (o.op === "todo_update") r = await db.from("items").update(pick(o.row, TODO_COLS)).eq("id", o.id).eq("household_id", hid);
     else if (o.op === "doc_delete") r = await db.from("documents").delete().eq("id", o.id).eq("household_id", hid);
     else if (o.op === "person_about") r = await db.from("people").update({ about: typeof o.about === "string" ? o.about.slice(0, 1500) : null }).eq("id", o.id).eq("household_id", hid);
+    else if (o.op === "person_color") r = await db.from("people").update({ color: o.color || null }).eq("id", o.id).eq("household_id", hid);
+    else if (o.op === "family_color") r = await db.from("households").update({ family_color: o.color || null }).eq("id", hid);
+    else if (o.op === "tag_delete") r = await db.from("event_tags").delete().eq("id", o.id).eq("household_id", hid);
+    else if (o.op === "tag_update") r = await db.from("event_tags").update({ person_id: o.person_id }).eq("id", o.id).eq("household_id", hid);
+    else if (o.op === "tag_insert") r = await db.from("event_tags").insert({ id: o.id, household_id: hid, keyword: String(o.keyword || "").slice(0, 60), person_id: o.person_id });
     else if (o.op === "instr_delete") r = await db.from("instructions").delete().eq("id", o.id).eq("household_id", hid);
     else if (o.op === "instr_insert") r = await db.from("instructions").insert({ id: o.id, household_id: hid, text: String(o.text || "").slice(0, 500) });
     else if (o.op === "watch_delete") r = await db.from("email_watch").delete().eq("id", o.id).eq("household_id", hid);
@@ -731,7 +801,7 @@ Deno.serve(async (req) => {
   const today = todayInHome(), end = addDays(today, 21);
 
   const [{ data: people }, { data: members }, { data: items }, { data: events }, { data: schedule }, { data: notes }, { data: rules }] = await Promise.all([
-    db.from("people").select("id,name,kind,about,user_id").eq("household_id", hid),
+    db.from("people").select("id,name,kind,about,user_id,color").eq("household_id", hid),
     db.from("members").select("user_id,display_name").eq("household_id", hid),
     db.from("items").select("id,title,notes,due_date,due_time,start_date,done,inbox,visibility,assigned_to,created_by,person_id,kind,response,from_name,source")
       .eq("household_id", hid).eq("dismissed", false).eq("done", false).limit(300),
@@ -751,6 +821,10 @@ Deno.serve(async (req) => {
     db.from("connections").select("kind,name,person_id,visibility,last_synced_at,event_count").eq("household_id", hid),
     db.from("instructions").select("id,text").eq("household_id", hid).order("created_at"),
   ]);
+  const [{ data: tags }, { data: hh }] = await Promise.all([
+    db.from("event_tags").select("id,keyword,person_id").eq("household_id", hid).order("keyword"),
+    db.from("households").select("family_color").eq("id", hid).single(),
+  ]);
   const { data: watch } = await db.from("email_watch").select("kind,value").eq("household_id", hid).order("value");
   // The family's own standing instructions (Instructions page): they win over the defaults below.
   const instrText = (instr || []).length
@@ -768,7 +842,9 @@ Deno.serve(async (req) => {
   const userName = (id: string | null) => !id ? "" : id === me ? `${member.display_name} (you)` : (members || []).find((m) => m.user_id === id)?.display_name || "someone";
   const when = (d: string | null, t: string | null) => d ? `${weekday(d)}${t ? " " + t.slice(0, 5) : ""}` : "no date";
 
-  const fam = (people || []).map((p) => `- ${p.name} (${p.kind === "kid" ? "child" : p.kind === "helper" ? "grandparent/helper" : "adult"})${p.about ? ": " + clip(p.about, 300) : ""}`).join("\n");
+  const fam = (people || []).map((p) => `- ${p.name} (${p.kind === "kid" ? "child" : p.kind === "helper" ? "grandparent/helper" : "adult"}; color ${p.color || "default"})${p.about ? ": " + clip(p.about, 300) : ""}`).join("\n") +
+    `\n- Whole family (events for everyone; color ${hh?.family_color || "default"})`;
+  const tagLines = (tags || []).map((t) => `- [tag ${t.id}] "${t.keyword}" → ${personName.get(t.person_id) || "?"}`);
   const itemLine = (i: NonNullable<typeof items>[number]) => {
     const bits = [`[todo ${i.id}]`, when(i.due_date, i.due_time), clip(i.title, 140)];
     if (i.start_date && i.start_date > today) bits.push(`waiting in Later until ${weekday(i.start_date)}`);
@@ -883,7 +959,11 @@ Deno.serve(async (req) => {
     `and add, change or remove any Who's where entry (trips, office days, WFH, days off). Each entry says who is away (who): usually them, but it can be anyone in the family or several people ("Chris and the kids"); pick them from what they say or whose calendar event it is. When they ask to add a trip that's on their calendar ` +
     `(a flight, hotel, conference), read the dates, city and times off those events (use find_events for dates past the next three weeks) and put flight details in the note. ` +
     `You can also save links to their Documents page (save_link), keep lasting notes about each family member on the Family page (set_person_note: school, grade, teams, coaches, teachers, lessons), ` +
-    `save or remove standing rules on the Settings page (add_instruction / remove_instruction), change what the email reader looks for (watch_email), and set the dinner plan (set_dinner). ` +
+    `save or remove standing rules on the Settings page (add_instruction / remove_instruction), change anyone's color (set_color), ` +
+    `save calendar tags (add_event_tag / remove_event_tag: a word in event titles, like a team name, means those events are that person's and show in their color, now and from now on), ` +
+    `change what the email reader looks for (watch_email), and set the dinner plan (set_dinner). ` +
+    `When they say a team, class or word is someone's, or ask for all of those events in someone's color, use add_event_tag (not set_event_details on each event, and not add_instruction); ` +
+    `a color on one event (set_event_details) is only for a one-off or a color different from the person's. You can see everyone's colors below, so never ask what someone's color is. ` +
     `When they tell you something lasting about a kid ("Owen started guitar with Jessie on Tuesdays"), save it with set_person_note as well as doing anything else they asked. ` +
     `When they state a rule for the future ("from now on…", "always…", "stop adding…"), save it with add_instruction and say it's saved; for a one-time request, just do it. ` +
     `When they ask for a change, make it with the tools (don't tell them how to do it themselves), then say in a line or two what you did. ` +
@@ -917,6 +997,7 @@ Deno.serve(async (req) => {
     `Drivers (adults and helpers): ${(people || []).filter((p) => p.kind !== "kid").map((p) => p.name).join(", ") || "(none)"}\n` +
     `Adults with a login you can hand to-dos to: ${(members || []).filter((m) => m.user_id !== me).map((m) => m.display_name).join(", ") || "(none)"}\n\n` +
     `The family:\n${fam || "(none listed)"}\n\n` +
+    `Calendar tags (Settings page):\n${tagLines.join("\n") || "(none)"}\n\n` +
     `Open to-dos (${todos.length}):\n${todos.map(itemLine).join("\n") || "(none)"}\n\n` +
     `Waiting in Requests, not sorted yet (${waiting.length}):\n${waiting.map(itemLine).join("\n") || "(none)"}\n\n` +
     `Calendar, next three weeks:\n${evLines.join("\n") || "(nothing)"}\n\n` +
