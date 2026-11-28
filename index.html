@@ -121,6 +121,11 @@
   .chat .foot{display:flex;justify-content:flex-end;margin-top:8px;font-size:13px}
   .brief{display:flex;gap:16px;align-items:center;margin-bottom:20px;font-size:16px;line-height:1.45;color:var(--ink2)}
   .brief p{margin:0;flex:1}
+  .brief.ai{flex-direction:column;align-items:stretch;gap:10px}
+  .brief.ai p{color:var(--ink);font-size:17px;line-height:1.5}
+  .briefnav{display:flex;gap:16px;align-items:baseline;font-size:13px;color:var(--muted)}
+  .briefnav .link{font-size:13px;text-decoration:none}
+  .briefnav .when{margin-left:auto}
   .brief .link{font:inherit;font-weight:500;text-align:left;text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:1px}
 
   .btn{white-space:nowrap;border:1px solid var(--accent);border-radius:var(--r-sm);padding:9px 14px;background:var(--accent);color:var(--accent-ink);font-weight:500;cursor:pointer}
@@ -527,7 +532,7 @@ function attachmentsOf(m) {
 <script>
 (function(){
   // Bumped with every release, so an open or cached page can tell it's out of date.
-  var APP_VERSION='20261128-13';
+  var APP_VERSION='20261128-14';
   var SUPABASE_URL = 'https://dufbnditthfnnchnvauu.supabase.co';
   var SUPABASE_KEY = 'sb_publishable_77y6hL-fIGu-iEa2DVs-ow_W-OtGtIF';
   // Read the email link's hash before the Supabase client consumes and clears it.
@@ -578,7 +583,7 @@ function attachmentsOf(m) {
   var S = {
     session:null, loading:true, authMode:'in', authEmail:'', authMsg:'', recovering:fromRecoveryLink,
     authErr:emailLinkFailed?'That email link has expired or was already used. If you need a new password, use "Forgot your password?" below.':'',
-    household:null, me:null, instr:[], members:[], people:[], items:[], schedule:[], connections:[], events:[], syncing:{}, watch:[], news:[], inboxView:'all', meals:{}, erules:{}, docs:[], docWho:'all', docQ:'', uploading:0, enotes:{}, ctx:null, sorted:loadSorted(), direct:{}, dimgs:{}, reply:{}, busy:{}, boxChat:{}, chat:loadChat(), anytimeOpen:(function(){ try{ return !!localStorage.getItem('hb-anytime'); }catch(e){ return false; } })(), wx:{}, geo:{}, calView:'week', calStart:null, calMonth:null, evFrom:null, evTo:null,
+    household:null, me:null, instr:[], members:[], people:[], items:[], schedule:[], connections:[], events:[], syncing:{}, watch:[], news:[], inboxView:'all', meals:{}, erules:{}, docs:[], docWho:'all', docQ:'', uploading:0, enotes:{}, ctx:null, sorted:loadSorted(), direct:{}, dimgs:{}, reply:{}, busy:{}, boxChat:{}, chat:loadChat(), brief:(function(){ try{ return JSON.parse(localStorage.getItem('hb-brief')||'null'); }catch(e){ return null; } })(), briefAt:0, anytimeOpen:(function(){ try{ return !!localStorage.getItem('hb-anytime'); }catch(e){ return false; } })(), wx:{}, geo:{}, calView:'week', calStart:null, calMonth:null, evFrom:null, evTo:null,
     tab:'today', view:'mine', sheet:null, toast:'', push:{state:'checking', busy:false, lost:false}
   };
 
@@ -726,7 +731,23 @@ function attachmentsOf(m) {
         refreshPush();
         return ensureSelfInPeople();
       });
-    }).catch(fail).then(function(){ S.loading=false; draw(); });
+    }).catch(fail).then(function(){ S.loading=false; draw(); loadBrief(true); });
+  }
+
+  // The summary at the top of Today, written by Claude (Edge Function `brief`). The server only asks Claude again
+  // when something it's written from has changed, so asking often is cheap. Falls back to briefText() until it arrives.
+  function loadBrief(force){
+    if(!S.me || S.briefBusy) return;
+    if(!force && Date.now()-S.briefAt<90000) return;
+    S.briefBusy=true; S.briefAt=Date.now();
+    sb.functions.invoke('brief',{body:{}}).then(function(r){
+      S.briefBusy=false;
+      if(r.error || !r.data || !r.data.text) return;
+      var b={text:r.data.text,made_at:r.data.made_at,uid:uid()};
+      var same=S.brief && S.brief.text===b.text && S.brief.uid===b.uid;
+      S.brief=b; try{ localStorage.setItem('hb-brief',JSON.stringify(b)); }catch(e){}
+      if(!same && S.tab==='today') draw();
+    },function(){ S.briefBusy=false; });
   }
 
   // Adults with logins appear in People automatically (so they show on the request page).
@@ -1690,7 +1711,17 @@ function attachmentsOf(m) {
       '<h1>'+greet+', '+esc(S.me.display_name)+'</h1></div>'+
       '<button class="btn ink" data-act="new-item">Add</button></header>';
     h+=chatHTML();
-    h+='<div class="card brief"><p>'+briefText()+'</p></div>';
+    var ai=S.brief && S.brief.uid===uid() ? S.brief : null;
+    if(S.tab==='today') setTimeout(function(){ loadBrief(false); },0);
+    if(ai){
+      var nReq=canRequests()?inboxItems().length:0;
+      h+='<div class="card brief ai"><p>'+esc(ai.text)+'</p>'+
+        '<div class="briefnav">'+
+          (nReq?'<button class="link" data-act="tab" data-v="inbox">'+nReq+' in Requests</button>':'')+
+          '<button class="link" data-act="tab" data-v="tasks">To-dos</button>'+
+          '<span class="when">Updated '+esc(new Date(ai.made_at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}))+'</span>'+
+        '</div></div>';
+    } else h+='<div class="card brief"><p>'+briefText()+'</p></div>';
 
     // Cards only show when they have something in them; the count sits on the right of the heading.
     var head=function(title,n,warn){ return '<h2 class="lbl cnt"><span>'+title+'</span><span class="n'+(warn?' warn':'')+'">'+n+'</span></h2>'; };
