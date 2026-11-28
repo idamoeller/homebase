@@ -283,6 +283,8 @@
   .direct.inline textarea{flex:1;min-height:56px}
   .direct.inline .btn{width:auto}
   .direct.inline{flex-wrap:wrap}
+  .direct.scheddirect{flex-wrap:wrap}
+  .direct.scheddirect .chatimgs{flex-basis:100%}
   .direct.inline .chatimgs{flex-basis:100%}
   .direct.inline .dbtns{flex-direction:column}
   .evsws{display:flex;flex-wrap:wrap;gap:6px}
@@ -501,7 +503,7 @@ function attachmentsOf(m) {
 <script>
 (function(){
   // Bumped with every release, so an open or cached page can tell it's out of date.
-  var APP_VERSION='20261128-3';
+  var APP_VERSION='20261128-4';
   var SUPABASE_URL = 'https://dufbnditthfnnchnvauu.supabase.co';
   var SUPABASE_KEY = 'sb_publishable_77y6hL-fIGu-iEa2DVs-ow_W-OtGtIF';
   // Read the email link's hash before the Supabase client consumes and clears it.
@@ -978,10 +980,10 @@ function attachmentsOf(m) {
     else h=mainHTML();
     if(S.ctx && S.ctx.kind==='blank') h+='<div class="ctx wide" style="left:'+S.ctx.x+'px;top:'+S.ctx.y+'px">'+
       '<button type="button" data-act="ctx-new">New to-do'+(S.ctx.day?' for '+esc(dayLabel(S.ctx.day)):'')+'</button>'+
-      '<form class="direct" data-form="ctx-direct">'+
+      '<form class="direct" data-form="ctx-direct" data-drop-img="ctx">'+dimgThumbs('ctx')+
         '<textarea name="direct" data-direct="ctx" aria-label="Tell Homebase what to add"'+(S.ctxBusy?' disabled':'')+
-          ' placeholder="Or tell Homebase, e.g. \u201cOwen dentist 3pm\u201d or \u201cremind me to pay field trip fee\u201d">'+esc(S.direct.ctx||'')+'</textarea>'+
-        '<button class="btn small ghost" type="submit"'+(S.ctxBusy?' disabled':'')+'>'+(S.ctxBusy?'Working\u2026':'Do it')+'</button>'+
+          ' placeholder="Or tell Homebase, e.g. \u201cOwen dentist 3pm\u201d or \u201cremind me to pay field trip fee\u201d. You can paste a screenshot.">'+esc(S.direct.ctx||'')+'</textarea>'+
+        '<div class="dbtns">'+dimgBtn('ctx',S.ctxBusy)+'<button class="btn small ghost" type="submit"'+(S.ctxBusy?' disabled':'')+'>'+(S.ctxBusy?'Working\u2026':'Do it')+'</button></div>'+
       '</form></div>';
     else if(S.ctx) h+='<div class="ctx" style="left:'+S.ctx.x+'px;top:'+S.ctx.y+'px">'+
       '<button type="button" data-act="ctx-edit">'+(S.ctx.kind==='ev'?'Details & edit':'Edit')+'</button>'+
@@ -1585,10 +1587,10 @@ function attachmentsOf(m) {
     var h='<header class="top"><div><div class="eyebrow">Who\'s where</div><h1>Trips and office days</h1><div class="sub" style="margin-top:4px">Shared with the whole household.</div></div>'+
       '<button class="btn ink" data-act="new-sched">Add</button></header>';
     var busy=S.directBusy.sched;
-    h+='<form class="direct scheddirect" data-form="sched-direct">'+
+    h+='<form class="direct scheddirect" data-form="sched-direct" data-drop-img="sched">'+dimgThumbs('sched')+
       '<textarea name="direct" data-direct="sched" aria-label="Tell Homebase about your trips and office days"'+(busy?' disabled':'')+
-        ' placeholder="Tell Homebase, e.g. \u201cChicago Nov 10 to 12, back late Thursday\u201d, \u201coffice Tuesday and Thursday by boat\u201d or \u201ccancel the Denver trip\u201d">'+esc(S.direct.sched||'')+'</textarea>'+
-      '<button class="btn small ghost" type="submit"'+(busy?' disabled':'')+'>'+(busy?'Working\u2026':'Do it')+'</button>'+
+        ' placeholder="Tell Homebase, e.g. \u201cChicago Nov 10 to 12, back late Thursday\u201d, \u201coffice Tuesday and Thursday by boat\u201d, or paste a screenshot of a flight or hotel">'+esc(S.direct.sched||'')+'</textarea>'+
+      '<div class="dbtns">'+dimgBtn('sched',busy)+'<button class="btn small ghost" type="submit"'+(busy?' disabled':'')+'>'+(busy?'Working\u2026':'Do it')+'</button></div>'+
     '</form>';
     if(!upcoming.length) return h+'<div class="empty">No upcoming trips or office days yet.</div>';
     var row=function(s){
@@ -1709,15 +1711,22 @@ function attachmentsOf(m) {
     '</div>';
   }
   // A Tell Homebase box for one request.
+  // Screenshot thumbnails + picture button for a Tell Homebase box (key: request id, 'ctx', 'ev' or 'sched').
+  function dimgThumbs(key){
+    var imgs=S.dimgs[key]||[];
+    return imgs.length?'<div class="chatimgs">'+imgs.map(function(u,i){
+      return '<span class="thumb"><img src="'+u+'" alt="Screenshot '+(i+1)+'"><button type="button" data-act="dimg-x" data-id="'+key+'" data-v="'+i+'" aria-label="Remove screenshot">\u00d7</button></span>'; }).join('')+'</div>':'';
+  }
+  function dimgBtn(key,busy){
+    return '<label class="btn small ghost attach" title="Add a screenshot (you can also paste or drop one)">'+icon('image')+
+      '<input type="file" accept="image/*" multiple data-dimg-file="'+key+'" hidden'+(busy?' disabled':'')+'></label>';
+  }
   function reqDirectHTML(it,cls){
-    var busy=S.directBusy[it.id], imgs=S.dimgs[it.id]||[];
-    return '<form class="direct'+(cls?' '+cls:'')+'" data-form="direct" data-id="'+it.id+'" data-drop-img="'+it.id+'">'+
-      (imgs.length?'<div class="chatimgs">'+imgs.map(function(u,i){
-        return '<span class="thumb"><img src="'+u+'" alt="Screenshot '+(i+1)+'"><button type="button" data-act="dimg-x" data-id="'+it.id+'" data-v="'+i+'" aria-label="Remove screenshot">\u00d7</button></span>'; }).join('')+'</div>':'')+
+    var busy=S.directBusy[it.id];
+    return '<form class="direct'+(cls?' '+cls:'')+'" data-form="direct" data-id="'+it.id+'" data-drop-img="'+it.id+'">'+dimgThumbs(it.id)+
       '<textarea name="direct" data-direct="'+it.id+'" aria-label="Tell Homebase what to do with this"'+(busy?' disabled':'')+
         ' placeholder="Tell Homebase what to do, e.g. \u201cadd to calendar, it\u2019s for Owen\u201d or \u201cgive to Chris, due Friday\u201d. You can paste or drop a screenshot.">'+esc(S.direct[it.id]||'')+'</textarea>'+
-      '<div class="dbtns"><label class="btn small ghost attach" title="Add a screenshot (you can also paste or drop one)">'+icon('image')+
-        '<input type="file" accept="image/*" multiple data-dimg-file="'+it.id+'" hidden'+(busy?' disabled':'')+'></label>'+
+      '<div class="dbtns">'+dimgBtn(it.id,busy)+
       '<button class="btn small ghost" type="submit"'+(busy?' disabled':'')+'>'+(busy?'Working\u2026':'Do it')+'</button></div>'+
     '</form>';
   }
@@ -2270,6 +2279,36 @@ function attachmentsOf(m) {
       .eq('id',id).single().then(function(r){ return r.error?null:r.data; });
   }
 
+  // Add several new to-dos / Homebase events at once (from any Tell Homebase box); one Undo takes them all back.
+  function addCreates(list,msg){
+    list=(list||[]).filter(Boolean);
+    var dev=list.filter(function(c){ return c.kind==='event' && c.device; })[0];
+    var made={events:[],items:[]};
+    return Promise.all(list.filter(function(c){ return c!==dev; }).map(function(c){
+      if(c.kind==='event'){
+        return sb.rpc('save_homebase_event',{p_household:S.household.id,p_id:null,p_title:c.title,p_date:c.date,p_start:c.time||c.start||null,p_end:c.end||null,
+          p_location:c.location||null,p_notes:c.notes||null,p_person:c.person_id||null,p_visibility:c.visibility||'family'}).then(function(r){
+          if(r.error) throw r.error; S.events.push(r.data); made.events.push(r.data.id); });
+      }
+      return sb.from('items').insert({household_id:S.household.id,title:c.title,notes:c.notes||null,due_date:c.date||null,due_time:c.time||null,start_date:c.start_date||null,
+        visibility:c.visibility||'personal',assigned_to:c.assigned_to||null,person_id:c.person_id||null,kind:'task'}).select().single().then(function(r){
+        if(r.error) throw r.error; S.items.unshift(r.data); made.items.push(r.data.id); });
+    })).then(function(){
+      if(dev){ S.sheet={type:'cal',cal:{title:dev.title,date:dev.date,start:dev.time||'',end:dev.end||'',location:dev.location||'',notes:dev.notes||'',
+        person_id:dev.person_id,visibility:dev.visibility,device:true,after:false}}; }
+      var n=made.events.length+made.items.length;
+      if(!n){ if(msg) toast(msg,9000); else draw(); return; }
+      toast(msg||('Added '+n),null,function(){
+        Promise.all(made.events.map(function(id){ return sb.rpc('delete_homebase_event',{p_id:id}); })
+          .concat(made.items.length?[sb.from('items').delete().in('id',made.items)]:[])).then(function(){
+          S.events=S.events.filter(function(x){ return made.events.indexOf(x.id)<0; });
+          S.items=S.items.filter(function(x){ return made.items.indexOf(x.id)<0; });
+          toast(n===1?'Removed':'Removed all '+n);
+        });
+      });
+    }).catch(function(err){ fail(err); draw(); });
+  }
+
   function directItem(id,text){
     text=String(text||'').trim(); var it=find(id), imgs=S.dimgs[id]||[];
     if((!text && !imgs.length) || !it || S.directBusy[id]) return;
@@ -2295,26 +2334,27 @@ function attachmentsOf(m) {
       else if(a==='dismiss'){ fields.inbox=false; fields.dismissed=true; }
       var msg=plan.reply||'Done';
       if(Object.keys(fields).length) patchItem(id,fields,msg,true); else toast(msg,9000);
-      if(plan.calendar && plan.calendar.event_id){
-        var pc=plan.calendar, quiet=Object.keys(fields).length?null:msg;
+      var cals=Array.isArray(plan.calendar)?plan.calendar:(plan.calendar?[plan.calendar]:[]);
+      var quiet=Object.keys(fields).length?null:msg, edits=cals.filter(function(c){ return c.event_id; }), adds=cals.filter(function(c){ return !c.event_id; });
+      edits.forEach(function(pc,k){
+        var say=adds.length||k<edits.length-1?null:(quiet||'Calendar event updated');
         eventById(pc.event_id).then(function(ev){
           if(!ev) return toast('Couldn\'t find that calendar event any more.');
           if(pc.remove){
-            if(isHbEvent(ev)) deleteHomebaseEvent(ev.id,quiet||'Removed from the calendar');
-            else saveEventNote(ev,{hidden:true},quiet||'Hidden from Homebase',true);
+            if(isHbEvent(ev)) deleteHomebaseEvent(ev.id,say||'Removed from the calendar');
+            else saveEventNote(ev,{hidden:true},say||'Hidden from Homebase',true);
             return;
           }
-          if(pc.series && pc.start && !ev.all_day) moveSeries(ev,pc.start,pc.end,pc.location,quiet||'Moved every week from then on',true);
-          else changeEvent(ev,{date:pc.date,start:pc.start||null,end:pc.end||null,location:pc.location||''},quiet||'Calendar event updated',true);
+          if(pc.series && pc.start && !ev.all_day) moveSeries(ev,pc.start,pc.end,pc.location,say||'Moved every week from then on',true);
+          else changeEvent(ev,{date:pc.date,start:pc.start||null,end:pc.end||null,location:pc.location||''},say,!!say);
         });
-      }
-      else if(plan.calendar){
-        var c=calFromItem(Object.assign({},it,fields));
-        c.title=plan.calendar.title||c.title; c.date=plan.calendar.date; c.start=plan.calendar.start||''; c.end=plan.calendar.end||'';
-        c.location=plan.calendar.location||''; c.visibility=plan.calendar.visibility||'family'; c.after=false;
-        // On the Homebase calendar right away; the phone's calendar only when asked (that needs a tap, so it opens the form)
-        if(plan.calendar.device){ c.device=true; S.sheet={type:'cal',cal:c}; draw(); }
-        else saveHomebaseEvent(c,Object.keys(fields).length?null:msg,true);
+      });
+      if(adds.length){
+        var base=calFromItem(Object.assign({},it,fields));
+        addCreates(adds.map(function(c){
+          return {kind:'event',title:c.title||base.title,date:c.date,time:c.start||'',end:c.end||'',location:c.location||'',
+            notes:adds.length===1?base.notes:'',person_id:base.person_id,visibility:c.visibility||'family',device:!!c.device};
+        }),quiet||(adds.length>1?'Added '+adds.length+' events to the calendar':null));
       }
     }
   }
@@ -2322,9 +2362,10 @@ function attachmentsOf(m) {
   // Who's where: tell Homebase about trips and office days. It proposes adds/changes/removals of
   // your own entries; they're applied with your login and one Undo puts them all back.
   function directSched(text){
-    text=String(text||'').trim(); if(!text || S.directBusy.sched) return;
+    text=String(text||'').trim(); var imgs=S.dimgs.sched||[];
+    if((!text && !imgs.length) || S.directBusy.sched) return;
     S.directBusy.sched=true; draw();
-    sb.functions.invoke('direct',{body:{schedule:true,instruction:text}}).then(function(r){
+    sb.functions.invoke('direct',{body:{schedule:true,instruction:text||'(see the screenshot)',images:imgs}}).then(function(r){
       if(r.data && r.data.add) return done(r.data);
       var msg=(r.data && r.data.error)||'Couldn\'t reach Homebase just now. Try again in a minute.';
       if(r.error && r.error.context && r.error.context.json) return r.error.context.json().then(function(j){ done(null,(j&&j.error)||msg); },function(){ done(null,msg); });
@@ -2336,7 +2377,7 @@ function attachmentsOf(m) {
       if(!plan){ toast(err); return; }
       var msg=plan.reply||'Done';
       if(!plan.add.length && !plan.update.length && !plan.remove.length){ toast(msg,9000); return; }
-      delete S.direct.sched; draw();
+      delete S.direct.sched; delete S.dimgs.sched; draw();
       var old=S.schedule.filter(function(x){ return plan.remove.indexOf(x.id)>=0 || plan.update.some(function(u){ return u.id===x.id; }); })
         .map(function(x){ return Object.assign({},x); });
       var added=[], jobs=[];
@@ -2372,11 +2413,12 @@ function attachmentsOf(m) {
 
   // Right-click on empty space: tell Homebase what to add (a to-do or a Homebase calendar event).
   function directNew(text){
-    text=String(text||'').trim(); if(!text || S.ctxBusy || !S.ctx) return;
+    text=String(text||'').trim(); var imgs=S.dimgs.ctx||[];
+    if((!text && !imgs.length) || S.ctxBusy || !S.ctx) return;
     var day=S.ctx.day||today();
     S.ctxBusy=true; draw();
-    sb.functions.invoke('direct',{body:{day:day,instruction:text}}).then(function(r){
-      if(r.data && r.data.create) return done(r.data);
+    sb.functions.invoke('direct',{body:{day:day,instruction:text||'(see the screenshot)',images:imgs}}).then(function(r){
+      if(r.data && (r.data.creates||r.data.create)) return done(r.data);
       var msg=(r.data && r.data.error)||'Couldn\'t reach Homebase just now. Try again in a minute.';
       if(r.error && r.error.context && r.error.context.json) return r.error.context.json().then(function(j){ done(null,(j&&j.error)||msg); },function(){ done(null,msg); });
       done(null,msg);
@@ -2384,43 +2426,25 @@ function attachmentsOf(m) {
     function done(plan,err){
       S.ctxBusy=false;
       if(!plan){ toast(err); return; }
-      delete S.direct.ctx; S.ctx=null;
-      var c=plan.create, msg=plan.reply||'Added';
-      if(c.kind==='event'){
-        var ev={title:c.title,date:c.date,start:c.time,end:c.end,location:c.location,notes:c.notes,person_id:c.person_id,visibility:c.visibility,device:c.device,after:false};
-        if(c.device){ S.sheet={type:'cal',cal:ev}; draw(); }
-        else saveHomebaseEvent(ev,msg,true);
-        return;
-      }
-      var row={household_id:S.household.id,title:c.title,notes:c.notes||null,due_date:c.date||null,due_time:c.time||null,start_date:c.start_date||null,
-        visibility:c.visibility,assigned_to:c.assigned_to||null,person_id:c.person_id||null,kind:'task'};
-      sb.from('items').insert(row).select().single().then(function(r){
-        if(r.error) return fail(r.error);
-        S.items.unshift(r.data);
-        toast(msg,null,function(){
-          sb.from('items').delete().eq('id',r.data.id).then(function(d){
-            if(d.error) return fail(d.error);
-            S.items=S.items.filter(function(x){ return x.id!==r.data.id; }); toast('Removed');
-          });
-        });
-      });
+      delete S.direct.ctx; delete S.dimgs.ctx; S.ctx=null;
+      addCreates(plan.creates||[plan.create],plan.reply||'Added');
     }
   }
 
   // The event details sheet: tell Homebase what to change. Its answer fills in the form and saves it,
   // so it goes through the same save (and weekly-driver) logic as pressing Save.
   function directEvent(text){
-    text=String(text||'').trim(); var sh=S.sheet;
-    if(!text || !sh || sh.type!=='event' || S.evBusy) return;
+    text=String(text||'').trim(); var sh=S.sheet, imgs=S.dimgs.ev||[];
+    if((!text && !imgs.length) || !sh || sh.type!=='event' || S.evBusy) return;
     var e=sh.ev, n=noteOf(e)||{}, dr=driversOf(e), f=app.querySelector('form[data-form="event"]');
     var box=app.querySelector('.evdirect'), setBusy=function(on){ S.evBusy=on; if(box) box.querySelectorAll('textarea,button').forEach(function(x){ x.disabled=on; });
       var b=box&&box.querySelector('button'); if(b) b.textContent=on?'Working\u2026':'Do it'; };
     setBusy(true);
-    var info={homebase:isHbEvent(e),title:eventTitle(e),location:e.location||'',for:personName(e.person_id),
+    var info={homebase:isHbEvent(e),date:e.start_date,title:eventTitle(e),location:e.location||'',for:personName(e.person_id),
       when:e.all_day?dayLabel(e.start_date)+' (all day, '+e.start_date+')':dayLabel(e.start_date)+' '+eventTime(e)+' ('+e.start_date+')',
       drop_off:personName(dr.drop_off),pick_up:personName(dr.pick_up),series:!!seriesOf(e),note:n.note||'',color:n.color||'',
       colors:EV_COLORS.map(function(c){ return c[1]+' '+c[0]; }).join(', ')};
-    sb.functions.invoke('direct',{body:{event:info,instruction:text}}).then(function(r){
+    sb.functions.invoke('direct',{body:{event:info,instruction:text||'(see the screenshot)',images:imgs}}).then(function(r){
       if(r.data && r.data.event) return done(r.data);
       var msg=(r.data && r.data.error)||'Couldn\'t reach Homebase just now. Try again in a minute.';
       if(r.error && r.error.context && r.error.context.json) return r.error.context.json().then(function(j){ done(null,(j&&j.error)||msg); },function(){ done(null,msg); });
@@ -2430,13 +2454,11 @@ function attachmentsOf(m) {
       setBusy(false);
       if(!plan){ toast(err); return; }
       if(S.sheet!==sh) return; // they closed it meanwhile
-      delete S.direct.ev;
+      delete S.direct.ev; delete S.dimgs.ev;
       var c=plan.event, msg=plan.reply||'Done', changed=false;
-      if(plan.todo){
-        var t=plan.todo;
-        sb.from('items').insert({household_id:S.household.id,title:t.title,due_date:t.date||null,due_time:t.time||null,start_date:t.start_date||null,visibility:'personal',
-          person_id:e.person_id||null,kind:'task'}).select().single().then(function(r){ if(r.error) return fail(r.error); S.items.unshift(r.data); draw(); });
-      }
+      var extra=(plan.creates||[]).map(function(x){ return x.kind==='todo' && !x.person_id?Object.assign({},x,{person_id:e.person_id||null}):x; });
+      var edits=Object.keys(c).some(function(k){ return c[k]!==undefined && !(k==='hide'&&!c.hide) && !(k==='series'&&!c.series); });
+      if(extra.length){ addCreates(extra,edits?null:msg); if(!edits){ S.sheet=null; return; } }
       if(c.hide){
         if(isHbEvent(e)){ S.sheet=null; deleteHomebaseEvent(e.id,msg); } else saveEventNote(e,{hidden:true},msg,true);
         return;
@@ -2513,9 +2535,9 @@ function attachmentsOf(m) {
       '<h1 style="font-size:24px">Event details</h1>'+
       '<div class="evmeta">'+esc(whenTxt)+'<span data-evaddr="1">'+(e.location?'<br>'+addrHTML(e.location):evFoundAddr(e,n))+'</span>'+
         '<br>From '+esc(conn?conn.name:isHbEvent(e)?'Homebase':'a calendar')+(forP?' · for '+esc(forP.name):'')+movedHTML(e,n)+'</div>'+
-      '<div class="direct evdirect"><textarea name="evdirect" data-direct="ev" aria-label="Tell Homebase what to change"'+
-        ' placeholder="Tell Homebase, e.g. \u201cChris drives, Grandma picks up every week\u201d or \u201cremind me to pack shin guards\u201d">'+esc(S.direct.ev||'')+'</textarea>'+
-        '<button class="btn small ghost" type="button" data-act="ev-direct">Do it</button></div>'+
+      '<div class="direct evdirect" data-drop-img="ev">'+dimgThumbs('ev')+'<textarea name="evdirect" data-direct="ev" aria-label="Tell Homebase what to change"'+
+        ' placeholder="Tell Homebase, e.g. \u201cChris drives, Grandma picks up every week\u201d or \u201cremind me to pack shin guards\u201d. You can paste a screenshot.">'+esc(S.direct.ev||'')+'</textarea>'+
+        '<div class="dbtns">'+dimgBtn('ev',S.evBusy)+'<button class="btn small ghost" type="button" data-act="ev-direct">Do it</button></div></div>'+
       '<div><label>Title</label><input type="text" name="title" value="'+esc(eventTitle(e))+'"></div>'+
       (e.all_day?'':'<div class="row2"><div><label>Arrival time</label><input type="time" name="arrive" value="'+esc(arriveOf(e)?pad(new Date(arriveOf(e)).getHours())+':'+pad(new Date(arriveOf(e)).getMinutes()):'')+'"></div>'+
         '<div><label>Uniform</label><input type="text" name="uniform" value="'+esc(uniformOfEv(e)||'')+'" placeholder="Black (bring both)"></div></div>'+
@@ -2671,7 +2693,7 @@ function attachmentsOf(m) {
       else directItem(t.getAttribute('data-direct'),t.value);
     }
   });
-  window.addEventListener('scroll',function(){ if(S.ctx && !S.ctxBusy && !(S.ctx.kind==='blank' && S.direct.ctx)){ S.ctx=null; draw(); } },{passive:true});
+  window.addEventListener('scroll',function(){ if(S.ctx && !S.ctxBusy && !(S.ctx.kind==='blank' && (S.direct.ctx || (S.dimgs.ctx||[]).length))){ S.ctx=null; draw(); } },{passive:true});
   document.addEventListener('click',function(e){
     if(S.ctx && !e.target.closest('.ctx')){ S.ctx=null; draw(); if(!e.target.closest('[data-act]')) return; }
     var el=e.target.closest('[data-act]');
@@ -2932,7 +2954,7 @@ function attachmentsOf(m) {
   }
   document.addEventListener('paste',function(e){
     if(!e.target.closest) return;
-    var chat=e.target.closest('form[data-form="chat"]'), box=e.target.closest('form[data-drop-img]');
+    var chat=e.target.closest('form[data-form="chat"]'), box=e.target.closest('[data-drop-img]');
     if(!chat && !box) return;
     var files=[].slice.call((e.clipboardData&&e.clipboardData.files)||[]);
     if(!files.length) return;
@@ -2940,14 +2962,14 @@ function attachmentsOf(m) {
   });
   // Drop a screenshot on a request's Tell Homebase box.
   document.addEventListener('dragover',function(e){
-    var b=e.target.closest&&e.target.closest('form[data-drop-img]');
+    var b=e.target.closest&&e.target.closest('[data-drop-img]');
     if(b && e.dataTransfer && [].indexOf.call(e.dataTransfer.types||[],'Files')>=0){ e.preventDefault(); b.classList.add('dragimg'); }
   });
   document.addEventListener('dragleave',function(e){
-    var b=e.target.closest&&e.target.closest('form[data-drop-img]'); if(b) b.classList.remove('dragimg');
+    var b=e.target.closest&&e.target.closest('[data-drop-img]'); if(b) b.classList.remove('dragimg');
   });
   document.addEventListener('drop',function(e){
-    var b=e.target.closest&&e.target.closest('form[data-drop-img]');
+    var b=e.target.closest&&e.target.closest('[data-drop-img]');
     if(!b) return;
     e.preventDefault(); b.classList.remove('dragimg'); addChatImages(e.dataTransfer.files,b.getAttribute('data-drop-img'));
   });
