@@ -51,7 +51,7 @@ const TOOL_DEFS = [
   },
   {
     name: "change_event",
-    description: "Move or edit an event that was made in Homebase (not synced ones). Only include what changes.",
+    description: "Move or edit an event. Homebase events: anything. Synced events (TeamSnap, iCloud…): date, start, end and location only; the move stays in Homebase and the original calendar isn't touched. Only include what changes.",
     input_schema: { type: "object", additionalProperties: false, required: ["event_id"], properties: {
       event_id: S("id from [event …]"), title: S("New title"), date: S("YYYY-MM-DD"), start: S("HH:MM, or \"none\" for all day"), end: S("HH:MM"),
       location: S("Place"), person: S("One family name, or \"none\""), notes: S("Replace the details"),
@@ -358,7 +358,14 @@ function makeTools(ctx: { db: any; me: string; hid: string; today: string; peopl
     async change_event(a: any) {
       const e = await getEvent(a.event_id);
       if (!e) return fail("no such event");
-      if (!String(e.uid || "").startsWith("hb-")) return fail("this event comes from a synced calendar and can't be moved; use set_event_details for title/notes");
+      if (!String(e.uid || "").startsWith("hb-")) {
+        // Synced: a Homebase move (the original calendar isn't changed; each sync keeps it).
+        const st = a.start === "none" ? null : TIME.test(a.start || "") ? a.start : e.all_day ? null : homeHM(e.starts_at);
+        const en = TIME.test(a.end || "") ? a.end : (a.start !== undefined || e.all_day || !e.ends_at) ? null : homeHM(e.ends_at);
+        const { error } = await db.rpc("move_event", { p_event: e.id, p_date: DATE.test(a.date || "") ? a.date : e.start_date,
+          p_start: st, p_end: en, p_location: a.location ?? e.location ?? "" });
+        return error ? fail(error.message) : { ok: true, note: "moved in Homebase; title and notes on synced events go through set_event_details" };
+      }
       const start = a.start === "none" ? null : TIME.test(a.start || "") ? a.start : e.all_day ? null : homeHM(e.starts_at);
       const end = TIME.test(a.end || "") ? a.end : (a.start !== undefined || e.all_day || !e.ends_at) ? null : homeHM(e.ends_at);
       const p = a.person === undefined ? e.person_id : nm(a.person) === "none" ? null : personId(a.person) || e.person_id;
@@ -605,7 +612,7 @@ Deno.serve(async (req) => {
     `When they ask for a change, make it with the tools (don't tell them how to do it themselves), then say in a line or two what you did. ` +
     `Only say something is done if the tool returned ok. Don't make changes they didn't ask for; if it's unclear which event or to-do they mean, ask. ` +
     `"Calendar" means the Homebase calendar. Use the ids in square brackets with the tools. ` +
-    `Events from synced calendars (TeamSnap, iCloud…) can't be moved or retimed, only given details or hidden.\n\n` +
+    `Events from synced calendars (TeamSnap, iCloud…) can be moved or retimed with change_event (the move stays in Homebase; the original calendar isn't touched), given details, or hidden.\n\n` +
     `You CAN check the weather with get_weather, at home (Marshfield, MA) or any city, up to 16 days ahead; never guess it. Use it when they ask about the weather, ` +
     `or what to wear or bring, or whether an outdoor event looks okay. Say which place it's for. If Who's where shows they're away on that day, use that city ` +
     `unless they name another, and mention home too if it's a question about the family's day. ` +
