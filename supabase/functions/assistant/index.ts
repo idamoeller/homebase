@@ -1287,12 +1287,13 @@ Deno.serve(async (req) => {
   // deno-lint-ignore no-explicit-any
   const log: any[] = [], phone: any[] = [];
   const tools = makeTools({ db, auth, me, hid, today, people: people || [], members: members || [], docs: docs || [], links, log, phone, meals: meals || [] });
-  const done = (reply: string) => json({ reply, changed: log.length > 0, ...(log.length ? { undo: log } : {}), ...(phone.length ? { phone } : {}) });
+  // changed: anything written, including removals and syncs that have no Undo, so the app reloads.
+  let changed = false;
+  const done = (reply: string) => json({ reply, changed: changed || log.length > 0, ...(log.length ? { undo: log } : {}), ...(phone.length ? { phone } : {}) });
   try {
     const client = new Anthropic({ apiKey });
     // deno-lint-ignore no-explicit-any
     const convo: any[] = messages.slice();
-    let changed = false;
     // deno-lint-ignore no-explicit-any
     let res: any = null;
     for (let round = 0; round < 8; round++) {
