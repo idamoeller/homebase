@@ -176,6 +176,84 @@ const TOOL_DEFS = [
     input_schema: { type: "object", additionalProperties: false, required: ["tag_id"], properties: { tag_id: S("id from [tag …]") } },
   },
   {
+    name: "add_person",
+    description: "Add someone to the Family page: a kid, a partner, or a helper (grandparent, babysitter, nanny, carpool parent). Full access makes an 8-letter invite code they use to make their own login; otherwise they can only send requests from the Tell Mom page.",
+    input_schema: { type: "object", additionalProperties: false, required: ["name", "kind"], properties: {
+      name: S("Their name as the family says it"), kind: { type: "string", enum: ["kid", "partner", "helper"] },
+      full_access: { type: "boolean", description: "Give them their own login (an invite code). Default: requests only" },
+    } },
+  },
+  {
+    name: "change_person",
+    description: "Change someone on the Family page: rename them, change kid/partner/helper, or switch between full access (makes a new invite code) and requests only. People who already have a login can only be renamed.",
+    input_schema: { type: "object", additionalProperties: false, required: ["person"], properties: {
+      person: S("One family name"), name: S("New name"), kind: { type: "string", enum: ["kid", "partner", "helper"] },
+      access: { type: "string", enum: ["full", "requests"] },
+    } },
+  },
+  {
+    name: "remove_person",
+    description: "Take someone off the Family page. Their color, tags and who-it's-for links go too, and it can't be undone, so first say what will happen and ask; call this only with confirmed: true after they say yes. People with a login can't be removed here.",
+    input_schema: { type: "object", additionalProperties: false, required: ["person", "confirmed"], properties: {
+      person: S("One family name"), confirmed: { type: "boolean", description: "true only after they said yes to removing them" },
+    } },
+  },
+  {
+    name: "add_calendar",
+    description: "Connect a calendar by its subscribe link (webcal:// or https://….ics from TeamSnap, PlayMetrics, school sites, iCloud). Only a link they sent. It syncs right away and every 30 minutes.",
+    input_schema: { type: "object", additionalProperties: false, required: ["url", "name"], properties: {
+      url: S("The link, exactly as they sent it"), name: S("Short name, e.g. \"Owen town soccer (TeamSnap)\""),
+      person: S("Whose calendar: one family name; leave out for the whole family"), personal: { type: "boolean", description: "Only they see it (default: the family)" },
+    } },
+  },
+  {
+    name: "change_calendar",
+    description: "Change a connected calendar: its name, whose it is, or who sees it (family or just them). Only calendars they added. Re-syncs it.",
+    input_schema: { type: "object", additionalProperties: false, required: ["calendar_id"], properties: {
+      calendar_id: S("id from [calendar …]"), name: S("New name"), person: S("One family name, or \"whole family\""),
+      visibility: { type: "string", enum: ["family", "personal"], description: "personal = just them" },
+    } },
+  },
+  {
+    name: "sync_calendar",
+    description: "Refresh a connected calendar now (or all of them) instead of waiting for the 30-minute sync.",
+    input_schema: { type: "object", additionalProperties: false, properties: { calendar_id: S("id from [calendar …]; leave out for all of them") } },
+  },
+  {
+    name: "remove_calendar",
+    description: "Disconnect a calendar and take its events off Homebase (with their drivers and notes). It can't be undone, so first say what will happen and ask; call this only with confirmed: true after they say yes.",
+    input_schema: { type: "object", additionalProperties: false, required: ["calendar_id", "confirmed"], properties: {
+      calendar_id: S("id from [calendar …]"), confirmed: { type: "boolean", description: "true only after they said yes" },
+    } },
+  },
+  {
+    name: "change_document",
+    description: "Change something on the Documents page: its name, category, who it's for, notes, or whether it's just theirs or the family's. Only include what changes.",
+    input_schema: { type: "object", additionalProperties: false, required: ["doc_id"], properties: {
+      doc_id: S("id from [doc …]"), title: S("New name"), category: S("e.g. School, Sports, Medical; \"none\" clears"),
+      person: S("One family name, or \"none\""), notes: S("Replace the notes, or \"none\""), personal: { type: "boolean", description: "true = just them, false = the family" },
+    } },
+  },
+  {
+    name: "remove_document",
+    description: "Delete something from the Documents page. A saved link can be put back with Undo; an uploaded file can't, so for a file first ask and call this only with confirmed: true after they say yes.",
+    input_schema: { type: "object", additionalProperties: false, required: ["doc_id"], properties: {
+      doc_id: S("id from [doc …]"), confirmed: { type: "boolean", description: "Needed for uploaded files: true only after they said yes" },
+    } },
+  },
+  {
+    name: "set_home_address",
+    description: "Set the family's home address (Settings page). Drive times and leave-by times start from it.",
+    input_schema: { type: "object", additionalProperties: false, required: ["address"], properties: { address: S("Street, town, state") } },
+  },
+  {
+    name: "hide_news",
+    description: "Hide (or bring back) the school or activity news from one sender on their Today page, e.g. \"hide the PTO news\". Only for them.",
+    input_schema: { type: "object", additionalProperties: false, required: ["source"], properties: {
+      source: S("The news source exactly as listed"), show: { type: "boolean", description: "true = bring it back" },
+    } },
+  },
+  {
     name: "add_instruction",
     description: "Save a standing rule on the Settings page (\"from now on…\", \"always…\", \"never…\", \"stop pulling in…\"). The email reader and every Tell Homebase box follow these. Only when they clearly want something to keep happening, not for a one-time request.",
     input_schema: { type: "object", additionalProperties: false, required: ["text"], properties: { text: S("The rule in plain words, as they'd say it") } },
@@ -222,7 +300,7 @@ const TOOL_DEFS = [
 ];
 
 // deno-lint-ignore no-explicit-any
-function makeTools(ctx: { db: any; me: string; hid: string; today: string; people: any[]; members: any[]; docs: any[]; links: Set<string>; log: any[]; phone: any[]; meals: any[] }) {
+function makeTools(ctx: { db: any; auth: string; me: string; hid: string; today: string; people: any[]; members: any[]; docs: any[]; links: Set<string>; log: any[]; phone: any[]; meals: any[] }) {
   const { db, me, hid, people, members, log } = ctx;
   const nm = (s: unknown) => String(s ?? "").trim().toLowerCase();
   const DATE = /^\d{4}-\d{2}-\d{2}$/, TIME = /^\d{2}:\d{2}$/;
@@ -260,6 +338,27 @@ function makeTools(ctx: { db: any; me: string; hid: string; today: string; peopl
   const mineSched = async (id: string) => {
     const { data } = await db.from("schedule").select("*").eq("id", id).eq("household_id", hid).maybeSingle();
     return data;
+  };
+
+  const genCode = () => {
+    const abc = "ABCDEFGHJKMNPQRSTUVWXYZ23456789", r = crypto.getRandomValues(new Uint32Array(8));
+    return Array.from(r, (n) => abc[n % abc.length]).join("");
+  };
+  // Run the calendar sync with their own login, the same way the app's Sync button does.
+  const syncOne = async (id: string) => {
+    try {
+      const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/functions/v1/sync-calendars`, {
+        method: "POST", signal: AbortSignal.timeout(25000),
+        headers: { Authorization: ctx.auth, apikey: Deno.env.get("SUPABASE_ANON_KEY")!, "Content-Type": "application/json" },
+        body: JSON.stringify({ connection_id: id }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) return `sync failed: ${j.error || res.status}`;
+      const { data } = await db.from("connections").select("event_count,last_error").eq("id", id).maybeSingle();
+      return data?.last_error ? `sync problem: ${data.last_error}` : `synced, ${data?.event_count ?? 0} events`;
+    } catch (e) {
+      return `sync didn't finish (${e instanceof Error ? e.message : e}); it will try again within 30 minutes`;
+    }
   };
 
   let opened = 0;
@@ -532,7 +631,7 @@ function makeTools(ctx: { db: any; me: string; hid: string; today: string; peopl
     async set_person_note(a: any) {
       const p = people.find((x) => nm(x.name) === nm(a.person));
       if (!p) return fail(`no one in the family is called ${a.person}`);
-      const next = a.replace ? clip(a.replace, 1500) : a.add ? clip((p.about ? p.about + "\n" : "") + clip(a.add, 300), 1500) : null;
+      const next = a.replace ? clip(a.replace, 500) : a.add ? clip((p.about ? p.about + "\n" : "") + clip(a.add, 300), 500) : null;
       if (next === null) return fail("needs add or replace");
       const { error } = await db.from("people").update({ about: next || null }).eq("id", p.id).eq("household_id", hid);
       if (error) return fail(error.message);
@@ -584,6 +683,163 @@ function makeTools(ctx: { db: any; me: string; hid: string; today: string; peopl
       const { error } = await db.from("event_tags").delete().eq("id", t.id);
       if (error) return fail(error.message);
       log.push({ op: "tag_insert", id: t.id, keyword: t.keyword, person_id: t.person_id });
+      return { ok: true };
+    },
+    // deno-lint-ignore no-explicit-any
+    async add_person(a: any) {
+      const name = clip(a.name, 60);
+      if (!name) return fail("needs a name");
+      if (people.some((p) => nm(p.name) === nm(name))) return fail(`${name} is already on the Family page`);
+      if (!["kid", "partner", "helper"].includes(a.kind)) return fail("kind is kid, partner or helper");
+      const sort = Math.max(0, ...people.map((p) => p.sort || 0)) + 1, code = a.full_access ? genCode() : null;
+      const { data, error } = await db.from("people").insert({ household_id: hid, name, kind: a.kind, sort, access: code ? "full" : "requests", invite_code: code })
+        .select("id,name,kind,about,user_id,color,sort,access").single();
+      if (error) return fail(error.message);
+      people.push(data);
+      log.push({ op: "person_delete", id: data.id });
+      return { ok: true, ...(code ? { invite_code: code, note: "give them this code; they sign up on Homebase and enter it" } : {}) };
+    },
+    // deno-lint-ignore no-explicit-any
+    async change_person(a: any) {
+      const p = people.find((x) => nm(x.name) === nm(a.person));
+      if (!p) return fail(`no one in the family is called ${a.person}`);
+      const f: Record<string, unknown> = {};
+      if (a.name && clip(a.name, 60) !== p.name) {
+        if (people.some((x) => x !== p && nm(x.name) === nm(a.name))) return fail(`someone is already called ${a.name}`);
+        f.name = clip(a.name, 60);
+      }
+      if (a.kind || a.access) {
+        if (p.user_id) return fail(`${p.name} has their own login, so only their name can change here`);
+        if (a.kind) { if (!["kid", "partner", "helper"].includes(a.kind)) return fail("kind is kid, partner or helper"); f.kind = a.kind; }
+        if (a.access === "full") { f.access = "full"; f.invite_code = genCode(); }
+        if (a.access === "requests") { f.access = "requests"; f.invite_code = null; }
+      }
+      if (!Object.keys(f).length) return fail("nothing to change");
+      const { data: old } = await db.from("people").select("name,kind,access,invite_code").eq("id", p.id).single();
+      const { error } = await db.from("people").update(f).eq("id", p.id).eq("household_id", hid);
+      if (error) return fail(error.message);
+      log.push({ op: "person_update", id: p.id, row: Object.fromEntries(Object.keys(f).map((k) => [k, old?.[k] ?? null])) });
+      Object.assign(p, f);
+      return { ok: true, ...(f.invite_code ? { invite_code: f.invite_code, note: "give them this code; they sign up on Homebase and enter it" } : {}) };
+    },
+    // deno-lint-ignore no-explicit-any
+    async remove_person(a: any) {
+      const p = people.find((x) => nm(x.name) === nm(a.person));
+      if (!p) return fail(`no one in the family is called ${a.person}`);
+      if (p.user_id) return fail(`${p.name} has their own login, so they can't be removed here`);
+      if (a.confirmed !== true) return fail("ask them first: removing someone can't be undone");
+      const { error } = await db.from("people").delete().eq("id", p.id).eq("household_id", hid);
+      if (error) return fail(error.message);
+      people.splice(people.indexOf(p), 1);
+      return { ok: true, note: "removed; this one has no Undo" };
+    },
+    // deno-lint-ignore no-explicit-any
+    async add_calendar(a: any) {
+      const raw = String(a.url || "").trim();
+      const check = normalizeUrl(raw.replace(/^webcals?:\/\//i, "https://"));
+      if (!check) return fail("that isn't a calendar link");
+      if (!ctx.links.has(check)) return fail("Only a link they sent can be connected. Ask them to paste the calendar's subscribe link.");
+      const name = clip(a.name, 80) || "Calendar";
+      const pid = a.person ? personId(a.person) : null;
+      if (a.person && !pid && !/family/i.test(a.person)) return fail(`no one in the family is called ${a.person}`);
+      const { data, error } = await db.from("connections").insert({ household_id: hid, kind: "ics", name, url: raw, person_id: pid || null,
+        visibility: a.personal ? "personal" : "family" }).select("id").single();
+      if (error) return fail(error.message);
+      log.push({ op: "conn_delete", id: data.id });
+      const r = await syncOne(data.id);
+      return { ok: true, calendar_id: data.id, sync: r };
+    },
+    // deno-lint-ignore no-explicit-any
+    async change_calendar(a: any) {
+      const { data: c } = await db.from("connections").select("id,kind,name,person_id,visibility,created_by").eq("id", a.calendar_id).eq("household_id", hid).maybeSingle();
+      if (!c || c.kind === "homebase") return fail("no such calendar");
+      if (c.created_by !== me) return fail("only the person who added this calendar can change it");
+      const f: Record<string, unknown> = {};
+      if (a.name) f.name = clip(a.name, 80);
+      if (a.person !== undefined) {
+        if (/family|none/i.test(a.person)) f.person_id = null;
+        else { const pid = personId(a.person); if (!pid) return fail(`no one in the family is called ${a.person}`); f.person_id = pid; }
+      }
+      if (a.visibility === "family" || a.visibility === "personal") f.visibility = a.visibility;
+      if (!Object.keys(f).length) return fail("nothing to change");
+      const { error } = await db.from("connections").update(f).eq("id", c.id);
+      if (error) return fail(error.message);
+      log.push({ op: "conn_update", id: c.id, row: Object.fromEntries(Object.keys(f).map((k) => [k, c[k]])) });
+      const r = ("person_id" in f || "visibility" in f) && c.kind === "ics" ? await syncOne(c.id) : "no sync needed";
+      return { ok: true, sync: r };
+    },
+    // deno-lint-ignore no-explicit-any
+    async sync_calendar(a: any) {
+      let q = db.from("connections").select("id,name").eq("household_id", hid).eq("kind", "ics");
+      if (a.calendar_id) q = q.eq("id", a.calendar_id);
+      const { data } = await q;
+      if (!data?.length) return fail("no such calendar");
+      const out = await Promise.all(data.slice(0, 12).map(async (c: { id: string; name: string }) => ({ name: c.name, result: await syncOne(c.id) })));
+      return { ok: true, synced: out };
+    },
+    // deno-lint-ignore no-explicit-any
+    async remove_calendar(a: any) {
+      const { data: c } = await db.from("connections").select("id,kind,name,created_by").eq("id", a.calendar_id).eq("household_id", hid).maybeSingle();
+      if (!c || c.kind === "homebase") return fail("no such calendar");
+      if (c.created_by !== me) return fail("only the person who added this calendar can remove it");
+      if (a.confirmed !== true) return fail("ask them first: removing a calendar can't be undone");
+      const { error } = await db.from("connections").delete().eq("id", c.id);
+      if (error) return fail(error.message);
+      return { ok: true, note: "removed with its events; this one has no Undo" };
+    },
+    // deno-lint-ignore no-explicit-any
+    async change_document(a: any) {
+      const { data: d } = await db.from("documents").select("id,title,category,person_id,notes,visibility,created_by").eq("id", a.doc_id).eq("household_id", hid).maybeSingle();
+      if (!d) return fail("no such document");
+      const f: Record<string, unknown> = {};
+      if (a.title) f.title = clip(a.title, 200);
+      if (a.category !== undefined) f.category = nm(a.category) === "none" ? null : clip(a.category, 40);
+      if (a.person !== undefined) {
+        if (nm(a.person) === "none" || /family/i.test(a.person)) f.person_id = null;
+        else { const pid = personId(a.person); if (!pid) return fail(`no one in the family is called ${a.person}`); f.person_id = pid; }
+      }
+      if (a.notes !== undefined) f.notes = nm(a.notes) === "none" ? null : clip(a.notes, 500);
+      if (a.personal !== undefined) {
+        if (d.created_by !== me) return fail("only the person who saved it can change who sees it");
+        f.visibility = a.personal ? "personal" : "family";
+      }
+      if (!Object.keys(f).length) return fail("nothing to change");
+      const { error } = await db.from("documents").update(f).eq("id", d.id);
+      if (error) return fail(error.message);
+      log.push({ op: "doc_update", id: d.id, row: Object.fromEntries(Object.keys(f).map((k) => [k, d[k]])) });
+      return { ok: true };
+    },
+    // deno-lint-ignore no-explicit-any
+    async remove_document(a: any) {
+      const { data: d } = await db.from("documents").select("*").eq("id", a.doc_id).eq("household_id", hid).maybeSingle();
+      if (!d) return fail("no such document");
+      if (d.kind === "file" && a.confirmed !== true) return fail("ask them first: a deleted file can't be put back");
+      const { error } = await db.from("documents").delete().eq("id", d.id);
+      if (error) return fail(error.message);
+      if (d.kind === "file" && d.file_path) await db.storage.from("documents").remove([d.file_path]);
+      else log.push({ op: "doc_insert", row: { id: d.id, title: d.title, url: d.url, category: d.category, person_id: d.person_id, notes: d.notes, visibility: d.visibility } });
+      return { ok: true };
+    },
+    // deno-lint-ignore no-explicit-any
+    async set_home_address(a: any) {
+      const addr = clip(a.address, 200);
+      if (addr.length < 5) return fail("needs a street address");
+      const { data: h } = await db.from("households").select("home_address").eq("id", hid).single();
+      const { error } = await db.from("households").update({ home_address: addr }).eq("id", hid);
+      if (error) return fail(error.message);
+      log.push({ op: "home_address", address: h?.home_address ?? null });
+      return { ok: true, note: "drive times on the calendar update at the next calendar sync" };
+    },
+    // deno-lint-ignore no-explicit-any
+    async hide_news(a: any) {
+      const source = clip(a.source, 120);
+      if (!source) return fail("needs the news source");
+      const { data: hit } = await db.from("school_news").select("source").eq("household_id", hid).ilike("source", source.replace(/[%_\\]/g, "\\$&")).limit(1);
+      if (!hit?.length) return fail(`no news from ${source}`);
+      const hide = !a.show;
+      const { error } = await db.rpc("hide_school_news", { p_household: hid, p_source: hit[0].source, p_hide: hide });
+      if (error) return fail(error.message);
+      log.push({ op: "news_hide", source: hit[0].source, hide: !hide });
       return { ok: true };
     },
     // deno-lint-ignore no-explicit-any
@@ -731,12 +987,20 @@ async function runUndo(db: any, hid: string, ops: any[]) {
     else if (o.op === "todo_delete") r = await db.from("items").delete().eq("id", o.id).eq("household_id", hid);
     else if (o.op === "todo_update") r = await db.from("items").update(pick(o.row, TODO_COLS)).eq("id", o.id).eq("household_id", hid);
     else if (o.op === "doc_delete") r = await db.from("documents").delete().eq("id", o.id).eq("household_id", hid);
-    else if (o.op === "person_about") r = await db.from("people").update({ about: typeof o.about === "string" ? o.about.slice(0, 1500) : null }).eq("id", o.id).eq("household_id", hid);
+    else if (o.op === "person_about") r = await db.from("people").update({ about: typeof o.about === "string" ? o.about.slice(0, 500) : null }).eq("id", o.id).eq("household_id", hid);
     else if (o.op === "person_color") r = await db.from("people").update({ color: o.color || null }).eq("id", o.id).eq("household_id", hid);
     else if (o.op === "family_color") r = await db.from("households").update({ family_color: o.color || null }).eq("id", hid);
     else if (o.op === "tag_delete") r = await db.from("event_tags").delete().eq("id", o.id).eq("household_id", hid);
     else if (o.op === "tag_update") r = await db.from("event_tags").update({ person_id: o.person_id }).eq("id", o.id).eq("household_id", hid);
     else if (o.op === "tag_insert") r = await db.from("event_tags").insert({ id: o.id, household_id: hid, keyword: String(o.keyword || "").slice(0, 60), person_id: o.person_id });
+    else if (o.op === "person_delete") r = await db.from("people").delete().eq("id", o.id).eq("household_id", hid).is("user_id", null);
+    else if (o.op === "person_update") r = await db.from("people").update(pick(o.row, ["name", "kind", "access", "invite_code"])).eq("id", o.id).eq("household_id", hid);
+    else if (o.op === "conn_delete") r = await db.from("connections").delete().eq("id", o.id).eq("household_id", hid);
+    else if (o.op === "conn_update") r = await db.from("connections").update(pick(o.row, ["name", "person_id", "visibility"])).eq("id", o.id).eq("household_id", hid);
+    else if (o.op === "doc_update") r = await db.from("documents").update(pick(o.row, ["title", "category", "person_id", "notes", "visibility"])).eq("id", o.id).eq("household_id", hid);
+    else if (o.op === "doc_insert") r = await db.from("documents").insert({ household_id: hid, ...pick(o.row, ["id", "title", "url", "category", "person_id", "notes", "visibility"]), kind: "link" });
+    else if (o.op === "home_address") r = await db.from("households").update({ home_address: o.address || null }).eq("id", hid);
+    else if (o.op === "news_hide") r = await db.rpc("hide_school_news", { p_household: hid, p_source: String(o.source || ""), p_hide: !!o.hide });
     else if (o.op === "instr_delete") r = await db.from("instructions").delete().eq("id", o.id).eq("household_id", hid);
     else if (o.op === "instr_insert") r = await db.from("instructions").insert({ id: o.id, household_id: hid, text: String(o.text || "").slice(0, 500) });
     else if (o.op === "watch_delete") r = await db.from("email_watch").delete().eq("id", o.id).eq("household_id", hid);
@@ -801,7 +1065,7 @@ Deno.serve(async (req) => {
   const today = todayInHome(), end = addDays(today, 21);
 
   const [{ data: people }, { data: members }, { data: items }, { data: events }, { data: schedule }, { data: notes }, { data: rules }] = await Promise.all([
-    db.from("people").select("id,name,kind,about,user_id,color").eq("household_id", hid),
+    db.from("people").select("id,name,kind,about,user_id,color,sort,access").eq("household_id", hid),
     db.from("members").select("user_id,display_name").eq("household_id", hid),
     db.from("items").select("id,title,notes,due_date,due_time,start_date,done,inbox,visibility,assigned_to,created_by,person_id,kind,response,from_name,source")
       .eq("household_id", hid).eq("dismissed", false).eq("done", false).limit(300),
@@ -818,12 +1082,12 @@ Deno.serve(async (req) => {
     db.from("meals").select("day,text").eq("household_id", hid).gte("day", addDays(today, -7)).lte("day", addDays(today, 21)).order("day"),
     db.from("school_news").select("source,person,subject,bullets,link,email_date,category,hidden_by").eq("household_id", hid)
       .gte("email_date", addDays(today, -21)).order("email_date", { ascending: false }).limit(40),
-    db.from("connections").select("kind,name,person_id,visibility,last_synced_at,event_count").eq("household_id", hid),
+    db.from("connections").select("id,kind,name,person_id,visibility,last_synced_at,last_error,event_count,created_by").eq("household_id", hid),
     db.from("instructions").select("id,text").eq("household_id", hid).order("created_at"),
   ]);
   const [{ data: tags }, { data: hh }] = await Promise.all([
     db.from("event_tags").select("id,keyword,person_id").eq("household_id", hid).order("keyword"),
-    db.from("households").select("family_color").eq("id", hid).single(),
+    db.from("households").select("family_color,home_address").eq("id", hid).single(),
   ]);
   const { data: watch } = await db.from("email_watch").select("kind,value").eq("household_id", hid).order("value");
   // The family's own standing instructions (Instructions page): they win over the defaults below.
@@ -842,7 +1106,7 @@ Deno.serve(async (req) => {
   const userName = (id: string | null) => !id ? "" : id === me ? `${member.display_name} (you)` : (members || []).find((m) => m.user_id === id)?.display_name || "someone";
   const when = (d: string | null, t: string | null) => d ? `${weekday(d)}${t ? " " + t.slice(0, 5) : ""}` : "no date";
 
-  const fam = (people || []).map((p) => `- ${p.name} (${p.kind === "kid" ? "child" : p.kind === "helper" ? "grandparent/helper" : "adult"}; color ${p.color || "default"})${p.about ? ": " + clip(p.about, 300) : ""}`).join("\n") +
+  const fam = (people || []).map((p) => `- ${p.name} (${p.kind === "kid" ? "child" : p.kind === "helper" ? "grandparent/helper" : "adult"}; color ${p.color || "default"}; ${p.user_id ? "has a login" : p.access === "full" ? "full access, invite not used yet" : "requests only"})${p.about ? ": " + clip(p.about, 300) : ""}`).join("\n") +
     `\n- Whole family (events for everyone; color ${hh?.family_color || "default"})`;
   const tagLines = (tags || []).map((t) => `- [tag ${t.id}] "${t.keyword}" → ${personName.get(t.person_id) || "?"}`);
   const itemLine = (i: NonNullable<typeof items>[number]) => {
@@ -890,7 +1154,9 @@ Deno.serve(async (req) => {
   const newsLines = (news || []).filter((n) => !(n.hidden_by || []).includes(me)).map((n) =>
     `- ${String(n.email_date).slice(0, 10)} ${n.category === "activity" ? "activity" : "school"} news from ${clip(n.source, 60)}${n.person ? " (" + clip(n.person, 30) + ")" : ""}: ${clip(n.subject, 120)}` +
     (Array.isArray(n.bullets) && n.bullets.length ? " — " + n.bullets.map((b: unknown) => clip(typeof b === "string" ? b : JSON.stringify(b), 200)).join("; ") : "") + (n.link ? ` (${n.link})` : ""));
-  const connLines = (conns || []).filter((c) => c.kind !== "homebase").map((c) => `- ${c.name} (${c.kind === "gmail" ? "email reader" : "calendar"}${c.person_id && personName.get(c.person_id) ? ", " + personName.get(c.person_id) : ""})`);
+  const connLines = (conns || []).filter((c) => c.kind !== "homebase").map((c) => `- [${c.kind === "gmail" ? "email reader" : "calendar"} ${c.id}] ${c.name}` +
+    ` (${c.person_id && personName.get(c.person_id) ? personName.get(c.person_id) + "'s" : "whole family"}; ${c.visibility === "personal" ? "just " + userName(c.created_by) : "family sees it"}; ` +
+    `added by ${userName(c.created_by)}${c.kind !== "gmail" ? `; ${c.event_count ?? 0} events` : ""}${c.last_error ? "; last sync failed: " + clip(c.last_error, 80) : ""})`);
 
   // Which box they typed in, so "this", "it" and "that day" mean what's in front of them.
   const f = body.focus || {};
@@ -961,7 +1227,13 @@ Deno.serve(async (req) => {
     `You can also save links to their Documents page (save_link), keep lasting notes about each family member on the Family page (set_person_note: school, grade, teams, coaches, teachers, lessons), ` +
     `save or remove standing rules on the Settings page (add_instruction / remove_instruction), change anyone's color (set_color), ` +
     `save calendar tags (add_event_tag / remove_event_tag: a word in event titles, like a team name, means those events are that person's and show in their color, now and from now on), ` +
-    `change what the email reader looks for (watch_email), and set the dinner plan (set_dinner). ` +
+    `change what the email reader looks for (watch_email), set the dinner plan (set_dinner), ` +
+    `add, change or remove people on the Family page (add_person / change_person / remove_person, including full access with an invite code), ` +
+    `connect, change, sync or remove calendars (add_calendar / change_calendar / sync_calendar / remove_calendar), rename, sort or delete documents (change_document / remove_document), ` +
+    `set the home address (set_home_address), and hide or bring back school and activity news from a sender (hide_news). In short, every setting in Homebase can be changed from here; ` +
+    `the only exceptions are the Gmail reader's key, phone notifications and resetting the Tell Mom link, which they do by hand on the Connections and Family pages. ` +
+    `Removing a person, a calendar or an uploaded file can't be undone: say what will go and ask first, then do it only after they say yes. ` +
+    `When you make an invite code, give it to them in the reply. ` +
     `When they say a team, class or word is someone's, or ask for all of those events in someone's color, use add_event_tag (not set_event_details on each event, and not add_instruction); ` +
     `a color on one event (set_event_details) is only for a one-off or a color different from the person's. You can see everyone's colors below, so never ask what someone's color is. ` +
     `When they tell you something lasting about a kid ("Owen started guitar with Jessie on Tuesdays"), save it with set_person_note as well as doing anything else they asked. ` +
@@ -996,6 +1268,7 @@ Deno.serve(async (req) => {
     `Use a table when they ask for one or when comparing things side by side.\n\n` +
     `Drivers (adults and helpers): ${(people || []).filter((p) => p.kind !== "kid").map((p) => p.name).join(", ") || "(none)"}\n` +
     `Adults with a login you can hand to-dos to: ${(members || []).filter((m) => m.user_id !== me).map((m) => m.display_name).join(", ") || "(none)"}\n\n` +
+    `Home address: ${hh?.home_address || "(not set)"}\n\n` +
     `The family:\n${fam || "(none listed)"}\n\n` +
     `Calendar tags (Settings page):\n${tagLines.join("\n") || "(none)"}\n\n` +
     `Open to-dos (${todos.length}):\n${todos.map(itemLine).join("\n") || "(none)"}\n\n` +
@@ -1005,7 +1278,7 @@ Deno.serve(async (req) => {
     `Documents (${(docs || []).length}; open with read_document):\n${docLines.join("\n") || "(none saved)"}\n\n` +
     `Dinner plan, last week to three weeks ahead:\n${mealLines.join("\n") || "(nothing planned)"}\n\n` +
     `School and activity news, last three weeks:\n${newsLines.join("\n") || "(none)"}\n\n` +
-    `Connected calendars and email readers:\n${connLines.join("\n") || "(none)"}\n\n` +
+    `Connected calendars and email readers (only the person who added one can change it):\n${connLines.join("\n") || "(none)"}\n\n` +
     `The email reader looks for these senders/websites: ${(watch || []).filter((w) => w.kind === "from").map((w) => w.value).join(", ") || "(none)"}; ` +
     `and these names/keywords: ${(watch || []).filter((w) => w.kind === "words").map((w) => w.value).join(", ") || "(none)"}` + boxRule;
 
@@ -1013,7 +1286,7 @@ Deno.serve(async (req) => {
   const links = new Set((body.messages || []).filter((m) => m.role === "user" && typeof m.content === "string").slice(-12).flatMap((m) => findUrls(m.content.slice(0, 4000))));
   // deno-lint-ignore no-explicit-any
   const log: any[] = [], phone: any[] = [];
-  const tools = makeTools({ db, me, hid, today, people: people || [], members: members || [], docs: docs || [], links, log, phone, meals: meals || [] });
+  const tools = makeTools({ db, auth, me, hid, today, people: people || [], members: members || [], docs: docs || [], links, log, phone, meals: meals || [] });
   const done = (reply: string) => json({ reply, changed: log.length > 0, ...(log.length ? { undo: log } : {}), ...(phone.length ? { phone } : {}) });
   try {
     const client = new Anthropic({ apiKey });

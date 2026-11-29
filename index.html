@@ -210,7 +210,7 @@
   .colorset .crow{display:flex;align-items:center;gap:10px;font-size:14px}
   .colorset .swatch{background:var(--c);width:24px;height:24px}
   .addp.tagadd{margin:0 0 14px;padding-top:0;border-top:0}
-  @media (min-width:720px){.addp.tagadd{grid-template-columns:minmax(0,2fr) minmax(0,1.3fr) 120px}}
+  @media (min-width:720px){.addp.tagadd{grid-template-columns:minmax(0,2fr) minmax(0,1.3fr) 120px}.addp.homeaddr{grid-template-columns:minmax(0,1fr) 120px}}
   .item.instr .title .sq{display:inline-block;vertical-align:middle;margin-right:4px}
   .item .title{font-weight:500;word-wrap:break-word}
   .item.done .title{text-decoration:line-through;color:var(--muted)}
@@ -538,7 +538,7 @@ function attachmentsOf(m) {
 <script>
 (function(){
   // Bumped with every release, so an open or cached page can tell it's out of date.
-  var APP_VERSION='20261128-16';
+  var APP_VERSION='20261128-17';
   var SUPABASE_URL = 'https://dufbnditthfnnchnvauu.supabase.co';
   var SUPABASE_KEY = 'sb_publishable_77y6hL-fIGu-iEa2DVs-ow_W-OtGtIF';
   // Read the email link's hash before the Supabase client consumes and clears it.
@@ -2218,7 +2218,12 @@ function attachmentsOf(m) {
         '<div class="meta"><span>Added '+esc(dayLabel(String(r.created_at).slice(0,10)))+(r.created_by&&r.created_by!==uid()?' by '+esc(nameOf(r.created_by)):'')+'</span></div></div>'+
         '<button class="btn small ghost danger" type="button" data-act="instr-del" data-id="'+r.id+'">Delete</button></div>';
     }).join('')+'</div>':'<div class="empty">No instructions yet. Homebase uses its usual judgment.</div>';
-    return h+colors+tagsH;
+    var addr='<h2 class="lbl" style="margin-top:28px">Home address</h2>'+
+      '<div class="sub" style="margin:-4px 0 12px">Drive times and leave-by times start here.</div>'+
+      '<form class="addp tagadd homeaddr" data-form="home-addr"><div><input type="text" name="address" maxlength="200" placeholder="Street, town, state" value="'+esc(S.household.home_address||'')+'" aria-label="Home address"></div>'+
+        '<div><button class="btn field-btn" type="submit" style="width:100%">Save</button></div></form>';
+    return h+colors+tagsH+addr+
+      '<div class="sub" style="margin-top:28px">You can change any of this by typing in a Tell Homebase box, too: \u201cadd Sam as a babysitter\u201d, \u201cmake the iCal calendar just me\u201d, \u201cour address is \u2026\u201d.</div>';
   }
   function connectionsHTML(){
     var cals=S.connections.filter(function(c){ return c.kind==='ics' || c.kind==='file'; });
@@ -3086,6 +3091,18 @@ function attachmentsOf(m) {
     var f=e.target, kind=f.getAttribute('data-form');
     if(!kind) return;
     e.preventDefault();
+    if(kind==='home-addr'){
+      var ha=f.address.value.trim(), oldA=S.household.home_address||null;
+      if(ha===(oldA||'')) return;
+      sb.from('households').update({home_address:ha||null}).eq('id',S.household.id).select().single().then(function(r){
+        if(r.error) return fail(r.error);
+        S.household=r.data;
+        toast('Saved. Drive times update at the next calendar sync.',null,function(){
+          sb.from('households').update({home_address:oldA}).eq('id',S.household.id).select().single().then(function(b){ if(b.error) return fail(b.error); S.household=b.data; toast('Put back'); });
+        });
+      });
+      return;
+    }
     if(kind==='tag-add'){
       var tw=f.word.value.trim(), tp=f.person.value; if(tw.length<2||!tp) return;
       var same=(S.tags||[]).filter(function(t){ return t.keyword.toLowerCase()===tw.toLowerCase(); })[0];
