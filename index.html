@@ -542,7 +542,7 @@ function attachmentsOf(m) {
 <script>
 (function(){
   // Bumped with every release, so an open or cached page can tell it's out of date.
-  var APP_VERSION='20261203-3';
+  var APP_VERSION='20261203-4';
   var SUPABASE_URL = 'https://dufbnditthfnnchnvauu.supabase.co';
   var SUPABASE_KEY = 'sb_publishable_77y6hL-fIGu-iEa2DVs-ow_W-OtGtIF';
   // Read the email link's hash before the Supabase client consumes and clears it.
@@ -1473,7 +1473,7 @@ function attachmentsOf(m) {
     [/\bsports performance\b|\bstrength\b|\btonal\b|\bweights?\b|\blifting\b|\bgym\b|\bworkout\b|\bcrossfit\b/,'💪'],
     [/\bpeloton\b|\bspin\b|\bcycling\b|\bbike\b/,'🚴'],
     [/\bbasketball\b|\bwarriors week\b/,'🏀'],
-    [/\bsoccer\b|\bfutsal\b|\bgu13\b|\bmass elite\b|\bseacoast\b|\bplaymetrics\b|\bidp training\b|\bmys\b/,'⚽'],
+    [/\bsoccer\b|\bfutsal\b|\bgu13\b|\bmass elite\b|\bseacoast\b|\bplaymetrics\b|\bidp training\b|\bmys\b|\byael\b/,'⚽'],
     [/\bbaseball\b|\bsoftball\b|\blittle league\b/,'⚾'],
     [/\bhockey\b|\bskat(e|ing)\b/,'🏒'],
     [/\blacrosse\b/,'🥍'],
@@ -1491,15 +1491,17 @@ function attachmentsOf(m) {
     [/\bguitar\b/,'🎸'],
     [/\bstrings\b|\bviolin\b|\bviola\b|\bcello\b|\borchestra\b/,'🎻'],
     [/\brecitals?\b|\bconcert\b|\bband\b|\bchorus\b|\bchoir\b|\bjsms\b|\bmusic\b/,'🎵'],
+    [/\bjordan\b|\breading\b|\bbook club\b|\blibrary\b/,'📚'],
     [/\brsm\b|\bmath\b|\balgebra\b|\bgeometry\b|\btutor/,'📐'],
     [/\bscouts?\b|\bcub\b/,'⚜️'],
     [/\bbirthday\b|\bbday\b/,'🎂'],
     [/\banniversary\b/,'💍'],
     [/\bflight\b|\bairport\b/,'✈️'],
     [/\bhotel\b/,'🏨'],
-    [/\bhair(cut)?\b|\bbarber\b/,'💇'],
-    [/\bdentist\b|\bdental\b|\borthodont/,'🦷'],
+    [/\bhair(cut)?\b|\bbarber\b|\bcove\b/,'💇'],
+    [/\bdentist\b|\bdental\b|\borthodont|\bcleaning\b/,'🦷'],
     [/\bdoctor\b|\bdrs?\b|\beye\b|\bmammogram\b|\bpediatric|\bphysical\b|\bcheck-?up\b|\bbotox\b/,'🩺'],
+    [/\breflection day\b|\bjournal/,'📓'],
     [/\bfield trip\b/,'🚌'],
     [/\bno school\b|\bearly release\b|\bvacation\b|\bschool\b|\bclasses resume\b|\blast day\b/,'🏫'],
     [/\bdinner\b|\blunch\b|\bbreakfast\b|\bbrunch\b/,'🍽️'],
