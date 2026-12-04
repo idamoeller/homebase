@@ -281,7 +281,7 @@
   .week h2.lbl{padding:16px 18px 0}
   .wdays{display:flex;flex-direction:column}
   .wday{padding:12px 18px;border-top:1px solid var(--line-soft);display:flex;flex-direction:column;gap:6px}
-  .wday.now{background:color-mix(in srgb,var(--accent-soft) 60%,var(--surface))}
+  .wday.now{background:color-mix(in srgb,var(--accent-soft) 60%,var(--surface));box-shadow:inset 0 4px 0 var(--accent)}
   .meal.now{background:color-mix(in srgb,var(--accent-soft) 60%,var(--surface))}
   .meals{border-top:1px solid var(--line)}
   .meals .mhead{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:10px 18px 0}
@@ -434,7 +434,7 @@
   .mday{display:flex;flex-direction:column;gap:3px;align-items:stretch;text-align:left;min-height:104px;padding:6px;border:0;border-right:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft);background:var(--surface);cursor:pointer;min-width:0}
   .mday:nth-child(7n){border-right:0}
   .mday.other{background:var(--band);color:var(--muted)}
-  .mday.now{background:color-mix(in srgb,var(--accent-soft) 60%,var(--surface))}
+  .mday.now{background:color-mix(in srgb,var(--accent-soft) 60%,var(--surface));box-shadow:inset 0 4px 0 var(--accent)}
   .mday.now .mnum{background:var(--ink);color:var(--bg)}
   .mnum{align-self:flex-start;font-size:13px;font-weight:600;padding:1px 6px;border-radius:var(--r-sm)}
   .mev{display:flex;gap:5px;align-items:center;font-size:12px;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
@@ -540,7 +540,7 @@ function attachmentsOf(m) {
 <script>
 (function(){
   // Bumped with every release, so an open or cached page can tell it's out of date.
-  var APP_VERSION='20261203-1';
+  var APP_VERSION='20261203-2';
   var SUPABASE_URL = 'https://dufbnditthfnnchnvauu.supabase.co';
   var SUPABASE_KEY = 'sb_publishable_77y6hL-fIGu-iEa2DVs-ow_W-OtGtIF';
   // Read the email link's hash before the Supabase client consumes and clears it.
