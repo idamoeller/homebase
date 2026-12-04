@@ -313,6 +313,8 @@
   .ev.done{text-decoration:line-through;opacity:.6}
   .ev.plain{background:var(--band);color:var(--ink2)}
   .ev b{font-weight:600}
+  .evi{display:inline-block;margin-right:4px;font-size:.95em;line-height:1;font-style:normal}
+  .mev .evi{margin-right:0}
   .ev .ride{display:block;font-size:12px;opacity:.8;margin-top:1px}
   .hovercard{position:fixed;z-index:30;width:260px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-sm);
     padding:12px 14px;font-size:13px;line-height:1.45;color:var(--ink2);pointer-events:none;display:none}
@@ -540,7 +542,7 @@ function attachmentsOf(m) {
 <script>
 (function(){
   // Bumped with every release, so an open or cached page can tell it's out of date.
-  var APP_VERSION='20261203-2';
+  var APP_VERSION='20261203-3';
   var SUPABASE_URL = 'https://dufbnditthfnnchnvauu.supabase.co';
   var SUPABASE_KEY = 'sb_publishable_77y6hL-fIGu-iEa2DVs-ow_W-OtGtIF';
   // Read the email link's hash before the Supabase client consumes and clears it.
@@ -1466,6 +1468,49 @@ function attachmentsOf(m) {
     return timeLabel(pad(d.getHours())+':'+pad(d.getMinutes()));
   }
   function noteOf(e){ return e && e.uid ? S.enotes[e.connection_id+'|'+e.uid] || null : null; }
+  // A small picture for each event, picked from words in its title (and its calendar's name). First match wins.
+  var EV_ICONS=[
+    [/\bsports performance\b|\bstrength\b|\btonal\b|\bweights?\b|\blifting\b|\bgym\b|\bworkout\b|\bcrossfit\b/,'💪'],
+    [/\bpeloton\b|\bspin\b|\bcycling\b|\bbike\b/,'🚴'],
+    [/\bbasketball\b|\bwarriors week\b/,'🏀'],
+    [/\bsoccer\b|\bfutsal\b|\bgu13\b|\bmass elite\b|\bseacoast\b|\bplaymetrics\b|\bidp training\b|\bmys\b/,'⚽'],
+    [/\bbaseball\b|\bsoftball\b|\blittle league\b/,'⚾'],
+    [/\bhockey\b|\bskat(e|ing)\b/,'🏒'],
+    [/\blacrosse\b/,'🥍'],
+    [/\btennis\b|\bpickleball\b/,'🎾'],
+    [/\bswim/,'🏊'],
+    [/\bfootball\b/,'🏈'],
+    [/\bvolleyball\b/,'🏐'],
+    [/\bski(ing)?\b|\bsnowboard/,'⛷️'],
+    [/\bdance\b|\bballet\b/,'🩰'],
+    [/\bgymnastics\b/,'🤸'],
+    [/\bhik(e|ing)\b|\bwalk\b/,'🥾'],
+    [/\brun\b|\brace\b|\b5k\b|\bcross country\b|\btrack\b/,'🏃'],
+    [/\bbowling\b/,'🎳'],
+    [/\bpiano\b/,'🎹'],
+    [/\bguitar\b/,'🎸'],
+    [/\bstrings\b|\bviolin\b|\bviola\b|\bcello\b|\borchestra\b/,'🎻'],
+    [/\brecitals?\b|\bconcert\b|\bband\b|\bchorus\b|\bchoir\b|\bjsms\b|\bmusic\b/,'🎵'],
+    [/\brsm\b|\bmath\b|\balgebra\b|\bgeometry\b|\btutor/,'📐'],
+    [/\bscouts?\b|\bcub\b/,'⚜️'],
+    [/\bbirthday\b|\bbday\b/,'🎂'],
+    [/\banniversary\b/,'💍'],
+    [/\bflight\b|\bairport\b/,'✈️'],
+    [/\bhotel\b/,'🏨'],
+    [/\bhair(cut)?\b|\bbarber\b/,'💇'],
+    [/\bdentist\b|\bdental\b|\borthodont/,'🦷'],
+    [/\bdoctor\b|\bdrs?\b|\beye\b|\bmammogram\b|\bpediatric|\bphysical\b|\bcheck-?up\b|\bbotox\b/,'🩺'],
+    [/\bfield trip\b/,'🚌'],
+    [/\bno school\b|\bearly release\b|\bvacation\b|\bschool\b|\bclasses resume\b|\blast day\b/,'🏫'],
+    [/\bdinner\b|\blunch\b|\bbreakfast\b|\bbrunch\b/,'🍽️'],
+    [/\bclosing\b|\bnotary\b/,'📝']
+  ];
+  function eventIcon(e){
+    var c=null; for(var i=0;i<S.connections.length;i++) if(S.connections[i].id===e.connection_id){ c=S.connections[i]; break; }
+    var hay=(String(e.title||'')+' '+eventTitle(e)+' '+(c&&c.kind!=='homebase'?c.name||'':'')).toLowerCase();
+    for(var j=0;j<EV_ICONS.length;j++) if(EV_ICONS[j][0].test(hay)) return EV_ICONS[j][1];
+    return '';
+  }
   function eventTitle(e){ var n=noteOf(e); return n && n.title ? n.title : cleanTitle(e.title); }
   function findEvent(id){ for(var i=0;i<S.events.length;i++) if(S.events[i].id===id) return S.events[i]; return null; }
   // A weekly series: same calendar, title, weekday and start time (team feeds list each practice separately).
@@ -1569,9 +1614,10 @@ function attachmentsOf(m) {
       var arr=arriveOf(e), uni=uniformOfEv(e);
       var extra=[arr && clock(arr)!==time?'Arrive '+clock(arr):'', uni?'Uniform: '+uni:''].filter(Boolean).join(' · ');
       if(extra) ride=ride?extra+' · '+ride:extra;
-      out.push({hex:hex,text:(time?time+' ':'')+t+(ride?' · '+ride:''),
+      var ic=eventIcon(e);
+      out.push({hex:hex,icon:ic,text:(time?time+' ':'')+t+(ride?' · '+ride:''),
         html:'<button class="ev '+(hex?'pc':'plain')+'"'+(hex?cvar(hex):'')+' data-act="ev-open" data-ctx="ev" data-id="'+e.id+'">'+
-          (time?'<b>'+esc(time)+'</b> ':'')+esc(t)+(ride?'<span class="ride">'+esc(ride)+'</span>':'')+'</button>'});
+          (ic?'<span class="evi" aria-hidden="true">'+ic+'</span>':'')+(time?'<b>'+esc(time)+'</b> ':'')+esc(t)+(ride?'<span class="ride">'+esc(ride)+'</span>':'')+'</button>'});
     });
     open.filter(function(it){ return it.due_date===d && (isMine(it) || it.visibility==='family'); })
       .sort(function(a,b){ return (a.due_time||'99').localeCompare(b.due_time||'99'); })
@@ -1647,7 +1693,7 @@ function attachmentsOf(m) {
       return '<button class="mday'+(d.slice(0,7)!==month?' other':'')+(d===t?' now':'')+'" data-act="cal-day" data-v="'+d+'">'+
         '<span class="mnum">'+parseDay(d).getDate()+'</span>'+
         evs.slice(0,3).map(function(x){
-          return '<span class="mev"><span class="sq pc"'+cvar(x.hex||NO_PERSON)+'></span>'+esc(x.text)+'</span>';
+          return '<span class="mev"><span class="sq pc"'+cvar(x.hex||NO_PERSON)+'></span>'+(x.icon?'<span class="evi" aria-hidden="true">'+x.icon+'</span>':'')+esc(x.text)+'</span>';
         }).join('')+(more>0?'<span class="mmore">+'+more+' more</span>':'')+'</button>';
     }).join('')+'</div></section>';
   }
